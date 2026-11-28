@@ -1,24 +1,45 @@
 {
   "format": 1,
-  "title": { "en": "dsh-reconcile", "zh": "交账" },
+  "title": {
+    "en": "dsh-reconcile",
+    "zh": "交账"
+  },
   "description": {
     "en": "Evidence-backed reconciliation for DSH: fact-first clarification, heuristic ambiguity scoring, and an end-of-task ledger the model cannot overwrite.",
     "zh": "先核事实、零模型调用打分、收工对账——判定只有通过 / 未通过 / 未验证，收尾那一行模型删不掉。"
   },
   "metadata": {
     "categories": {
-      "workflow": { "title": { "en": "Workflow", "zh": "工作流" } }
+      "workflow": {
+        "title": {
+          "en": "Workflow",
+          "zh": "工作流"
+        }
+      }
     },
     "labels": {
-      "evidence": { "title": { "en": "Evidence", "zh": "证据" } },
-      "acceptance": { "title": { "en": "Acceptance", "zh": "验收" } }
+      "evidence": {
+        "title": {
+          "en": "Evidence",
+          "zh": "证据"
+        }
+      },
+      "acceptance": {
+        "title": {
+          "en": "Acceptance",
+          "zh": "验收"
+        }
+      }
     },
     "sortKeys": {}
   },
   "plugins": [
     {
       "name": "dsh-reconcile",
-      "title": { "en": "Ledger", "zh": "交账" },
+      "title": {
+        "en": "Ledger",
+        "zh": "交账"
+      },
       "description": {
         "en": "Fact-first clarification, zero-model ambiguity scoring, and an evidence-backed end-of-task reconciliation ledger.",
         "zh": "先核事实、含糊度打分、收工对账：插件亲自跑命令、读文件，给出 通过/未通过/未验证。"
@@ -26,19 +47,36 @@
       "icon": "icon.svg",
       "author": "abcdefg592",
       "homepage": "https://github.com/abcdefg592/dsh-reconcile",
-      "repository": { "url": "https://github.com/abcdefg592/dsh-reconcile" },
+      "repository": {
+        "url": "https://github.com/abcdefg592/dsh-reconcile"
+      },
       "metadata": {
         "category": "workflow",
-        "keywords": ["reconcile", "acceptance", "evidence", "ambiguity", "verification"],
-        "labels": ["evidence", "acceptance"],
+        "keywords": [
+          "reconcile",
+          "acceptance",
+          "evidence",
+          "ambiguity",
+          "verification"
+        ],
+        "labels": [
+          "evidence",
+          "acceptance"
+        ],
         "sortKeys": {}
       },
       "versions": [
         {
           "version": "0.1.0",
-          "publishTimestamp": 1764000000,
-          "source": { "type": "npm" },
-          "engines": { "dsh": ">=0.2.2-rc.5" }
+          "publishTimestamp": 1795855431,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/abcdefg592/dsh-reconcile",
+            "commit": "1026e61ddde59584fb7bc17f8b754468ecdba46c"
+          },
+          "engines": {
+            "dsh": ">=0.2.2-rc.5"
+          }
         }
       ]
     }
