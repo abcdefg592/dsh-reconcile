@@ -66,10 +66,32 @@ DeepSeek Harness 插件：**先核事实、再决定问不问、收工对账**�
 
 ## 安装
 
+**从 GitHub 装（现在就能用，不依赖 npm）：**
+
+```bash
+dsh plugin --profile web add github:abcdefg592/dsh-reconcile
+```
+
+**从 npm 装（发布到 npm 后可用）：**
+
+```bash
+dsh plugin --profile web add dsh-reconcile
+dsh plugin --profile web add dsh-reconcile@0.1.0     # 钉版本
+```
+
+**图形界面：** 插件 → 添加插件 → 粘贴 `dsh-reconcile` 或 `github:abcdefg592/dsh-reconcile`。
+
+**本地目录：** 插件 → 添加插件 → 选本目录；或 `plugin_manager action=install_bundle target=<本目录绝对路径>`。
+
+**进插件市场（自建索引）：** 在市场设置里添加索引
+`https://raw.githubusercontent.com/abcdefg592/dsh-reconcile/main/market/index.json`
+（format 1，已用官方校验器 `parseMarketIndex` 验证；索引文件见 `market/index.json`，发布流程见 `docs/PUBLISH.md`）
+
 - 本目录就是 bundle 包：`package.json` 的 `dsh.bundle.patch` 指向 `cordis.patch.yml`。
-- DSH 里 **Plugins → Add plugin** 选这个目录；或 `plugin_manager action=install_bundle target=<本目录绝对路径>`。
 - 装完重启（替换已安装版本需要重启才会加载新的 JS 模块代）。
 - **零配置可用**：不需要 API key、不需要 provider 设置页、无安装期脚本、无埋点、无对外请求。
+
+仓库：<https://github.com/abcdefg592/dsh-reconcile> · MIT
 
 ## 配置（可选）
 
