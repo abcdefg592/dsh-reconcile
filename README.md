@@ -66,11 +66,11 @@ DeepSeek Harness 插件：**先核事实、再决定问不问、收工对账**�
 
 ## 安装
 
-**从 npm 装（已发布 0.1.0）：**
+**从 npm 装（已发布 0.1.1）：**
 
 ```bash
 dsh plugin --profile web add dsh-reconcile
-dsh plugin --profile web add dsh-reconcile@0.1.0     # 钉版本
+dsh plugin --profile web add dsh-reconcile@0.1.1     # 钉版本
 ```
 
 npm 包页：<https://www.npmjs.com/package/dsh-reconcile>
