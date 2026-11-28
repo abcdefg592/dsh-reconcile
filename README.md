@@ -66,17 +66,19 @@ DeepSeek Harness 插件：**先核事实、再决定问不问、收工对账**�
 
 ## 安装
 
-**从 GitHub 装（现在就能用，不依赖 npm）：**
-
-```bash
-dsh plugin --profile web add github:abcdefg592/dsh-reconcile
-```
-
-**从 npm 装（发布到 npm 后可用）：**
+**从 npm 装（已发布）：**
 
 ```bash
 dsh plugin --profile web add dsh-reconcile
 dsh plugin --profile web add dsh-reconcile@0.1.0     # 钉版本
+```
+
+npm 包页：<https://www.npmjs.com/package/dsh-reconcile>
+
+**从 GitHub 装（不走 npm）：**
+
+```bash
+dsh plugin --profile web add github:abcdefg592/dsh-reconcile
 ```
 
 **图形界面：** 插件 → 添加插件 → 粘贴 `dsh-reconcile` 或 `github:abcdefg592/dsh-reconcile`。

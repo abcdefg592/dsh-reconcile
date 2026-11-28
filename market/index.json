@@ -68,11 +68,9 @@
       "versions": [
         {
           "version": "0.1.0",
-          "publishTimestamp": 1795855431,
+          "publishTimestamp": 1795856601,
           "source": {
-            "type": "git",
-            "url": "https://github.com/abcdefg592/dsh-reconcile",
-            "commit": "1026e61ddde59584fb7bc17f8b754468ecdba46c"
+            "type": "npm"
           },
           "engines": {
             "dsh": ">=0.2.2-rc.5"
