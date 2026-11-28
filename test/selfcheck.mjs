@@ -5,6 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import path from 'node:path'
+import { readFileSync } from 'node:fs'
 
 import { SIGNALS, scoreRequest, formatScore, contentLength, extractTargets, bandOf, textSimilarity } from '../src/ambiguity.js'
 import {
@@ -854,6 +855,61 @@ x
   })
 }
 
+/* --------------------- 8. 客户端内联打分器与宿主一致 --------------------- */
+{
+  // client.js 里的 score-copy 块是宿主打分器的镜像（因为宿主给插件路由套了会话鉴权，
+  // 裸 fetch 会 401，输入框下面那行不能依赖 HTTP）。这里现场求值并逐项对拍，防止两份漂移。
+  const clientSource = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
+  const begin = clientSource.indexOf('// ==== score-copy:begin ====')
+  const end = clientSource.indexOf('// ==== score-copy:end ====')
+  test('客户端打分器：标记块存在', () => {
+    assert.ok(begin >= 0 && end > begin, 'client.js 缺少 score-copy 标记块')
+  })
+  const loadClientScorer = () => {
+    const block = clientSource.slice(begin, end)
+    // eslint-disable-next-line no-new-func -- 测试里现场求值，正是为了比对两份实现
+    return new Function(`${block}\nreturn { scoreRequest, formatScore }`)()
+  }
+  const CORPUS = [
+    '改一下那个页面',
+    'ui咋成这样了改一下',
+    'A，ui咋成这样了改一下',
+    '帮我做个页面',
+    '打开那个页面',
+    '帮我打开页面',
+    '把 src/pages/index.tsx 第 12 行的 minWidth 改成 0',
+    '把 src 下面那批文件都改成新结构',
+    '生成一份 README.md',
+    '生成一份表格',
+    '这个模块是怎么工作的',
+    '这个函数是怎么实现的',
+    '加个按钮，要求不超过 200 字并且必须包含图标',
+    '再来一次',
+    '改吧',
+    '老样子，同上',
+    '把上次那份数据整理一下导出成 xlsx',
+    '重构整个项目',
+    '解释一下「零模型调用」是什么意思',
+    '',
+  ]
+  test('客户端打分器：与宿主逐项一致（raw / band / hits / escalations / chars）', () => {
+    const client = loadClientScorer()
+    for (const text of CORPUS) {
+      for (const ctx of [{}, { reworkCount: 2 }, { recentTexts: ['改一下那个页面'] }]) {
+        const a = scoreRequest(text, ctx)
+        const b = client.scoreRequest(text, ctx)
+        const label = `${JSON.stringify(text)} ctx=${JSON.stringify(ctx)}`
+        assert.equal(b.raw, a.raw, `raw 不一致：${label}`)
+        assert.equal(b.band, a.band, `band 不一致：${label}`)
+        assert.equal(b.chars, a.chars, `chars 不一致：${label}`)
+        assert.deepEqual(b.hits, a.hits, `hits 不一致：${label}`)
+        assert.deepEqual(b.escalations, a.escalations, `escalations 不一致：${label}`)
+        assert.equal(client.formatScore(b), formatScore(a), `formatScore 不一致：${label}`)
+      }
+    }
+  })
+}
+
 /* -------------------------------- 汇总 -------------------------------- */
 const total = passed + failed
 console.log(`\n自检：${passed}/${total} 通过${failed > 0 ? `，${failed} 失败` : ''}`)
@@ -863,4 +919,4 @@ if (failed > 0) {
   }
   process.exit(1)
 }
-console.log('全绿。覆盖：打分表 16 项 · TASK.md 解析/回写 14 项 · 证据判定 16 项 · 覆盖与防伪造 13 项 · 骨架与返工 4 项 · 跨站 8 项 · 候选排序 7 项')
+console.log('全绿。覆盖：打分表 16 项 · TASK.md 解析/回写 14 项 · 证据判定 16 项 · 覆盖与防伪造 13 项 · 骨架与返工 4 项 · 跨站 8 项 · 候选排序 7 项 · 客户端打分器对拍 2 项')

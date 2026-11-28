@@ -1,6 +1,6 @@
 {
   "name": "dsh-reconcile",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "description": "交账 — fact-first clarification, heuristic ambiguity scoring, and an evidence-backed end-of-task reconciliation ledger",
   "license": "MIT",
@@ -52,11 +52,15 @@
     "test": "node test/selfcheck.mjs"
   },
   "dsh": {
-    "bundle": { "patch": "./cordis.patch.yml" },
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
     "client": {
       "platform": "web",
       "immediately": true,
-      "inject": ["@deepseek-ai/dsh-client-ui-conversation"]
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
     }
   },
   "publishConfig": {
