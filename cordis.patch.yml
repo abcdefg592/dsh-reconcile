@@ -1,0 +1,11 @@
+- insert:
+    - id: dsh-reconcile
+      name: 'dsh-reconcile'
+      config:
+        hintThreshold: 40
+        panelThreshold: 70
+        zeroTargetEscalation: true
+        deicticEscalation: true
+        logScores: true
+        gateWrites: true
+        commandTimeoutMs: 120000

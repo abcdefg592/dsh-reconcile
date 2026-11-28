@@ -1,0 +1,336 @@
+/**
+ * TASK.md 的解析与写回（纯 Markdown，能进 git，用户可直接用编辑器改）。
+ *
+ * 约定：TASK.md 里只存「意图」——目标、约束、验收项句子、证据类型。
+ * 判定结果与证据只写 TASK.evidence.json（见 evidence.js / reconcile.js）。
+ */
+import { createHash } from 'node:crypto'
+
+export const TASK_FILE = 'TASK.md'
+export const EVIDENCE_FILE = 'TASK.evidence.json'
+
+const RE_ITEM = /^\s*[-*]\s*\[([ xX])\]\s*(?:([A-Za-z]?\d+)[.、:：]?)?\s*(.+?)\s*$/
+const RE_HEADING = /^\s{0,3}(#{1,3})\s+(.+?)\s*$/
+const RE_FM = /^\s*---\s*$/
+
+const SECTION_ALIASES = {
+  goal: ['目标', 'goal', 'objective'],
+  constraints: ['关键约束', '约束', 'constraints', 'constraint'],
+  acceptance: ['验收项', '验收', 'acceptance', 'acceptance criteria', 'checks'],
+}
+
+const EVIDENCE_KEYS = ['| 证据:', '|证据:', '｜证据:', '| 证据：', '|证据：', '｜证据：']
+
+/** 允许的判定三态。没有「基本完成」。 */
+export const VERDICTS = Object.freeze({ PASS: 'pass', FAIL: 'fail', UNVERIFIED: 'unverified' })
+
+export function normalizeNewlines(text) {
+  return String(text ?? '').replace(/\r\n?/gu, '\n')
+}
+
+export function sha256(text) {
+  return createHash('sha256').update(String(text ?? ''), 'utf8').digest('hex')
+}
+
+function sectionKey(name) {
+  const lower = String(name ?? '').trim().toLowerCase()
+  for (const [key, aliases] of Object.entries(SECTION_ALIASES)) {
+    if (aliases.some((a) => a.toLowerCase() === lower)) return key
+  }
+  return null
+}
+
+/** 解析 YAML 前置区的扁平 key: value（不引入 YAML 依赖）。 */
+function parseFrontmatter(lines) {
+  const data = {}
+  for (const line of lines) {
+    const trimmed = line.trim()
+    if (trimmed === '' || trimmed.startsWith('#')) continue
+    const m = /^([A-Za-z_][\w-]*)\s*:\s*(.*)$/u.exec(trimmed)
+    if (!m) continue
+    let value = m[2].trim()
+    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+      value = value.slice(1, -1)
+    }
+    data[m[1]] = value
+  }
+  return data
+}
+
+/** 把一条「| 证据: ...」切出来。 */
+function splitEvidence(body) {
+  for (const key of EVIDENCE_KEYS) {
+    const idx = body.indexOf(key)
+    if (idx >= 0) {
+      return { text: body.slice(0, idx).trim(), evidenceRaw: body.slice(idx + key.length).trim() }
+    }
+  }
+  return { text: body.trim(), evidenceRaw: '' }
+}
+
+/** 解析证据规格。 */
+export function parseEvidence(raw) {
+  const s = String(raw ?? '').trim()
+  if (s === '') return { kind: 'none', raw: s }
+
+  const cmd = /^command\s*[:：]?\s*`([^`]+)`(.*)$/iu.exec(s)
+  if (cmd) {
+    const rest = cmd[2] ?? ''
+    const cwd = /cwd\s*[:：]?\s*`([^`]+)`/iu.exec(rest)
+    const timeout = /timeout\s*[:：]?\s*(\d+)/iu.exec(rest)
+    return {
+      kind: 'command',
+      command: cmd[1].trim(),
+      cwd: cwd ? cwd[1].trim() : undefined,
+      timeoutMs: timeout ? Number(timeout[1]) * 1000 : undefined,
+      raw: s,
+    }
+  }
+
+  const file = /^file\s*[:：]?\s*`([^`]+)`(.*)$/iu.exec(s)
+  if (file) {
+    const rest = file[2] ?? ''
+    const assertMatch = /(?:断言|assert)\s*[:：]\s*(.+)$/iu.exec(rest)
+    const assertsRaw = assertMatch ? assertMatch[1].trim() : rest.trim()
+    return {
+      kind: 'file',
+      path: file[1].trim(),
+      assertions: parseAssertions(assertsRaw),
+      assertionsRaw: assertsRaw,
+      raw: s,
+    }
+  }
+
+  if (/^manual\b/iu.test(s)) return { kind: 'manual', raw: s }
+  return { kind: 'unknown', raw: s }
+}
+
+/** 「含 "X" 且不含 "Y"」→ 结构化断言列表。 */
+export function parseAssertions(raw) {
+  const source = String(raw ?? '').trim()
+  if (source === '') return []
+  const clauses = source.split(/(?:且|并且|而且|、|;|；|&&|\band\b)/iu).map((c) => c.trim()).filter(Boolean)
+  const out = []
+  for (const clause of clauses) {
+    const unquote = (v) => v.replace(/^["'“”「『`]+|["'“”」』`]+$/gu, '')
+    let m
+    if ((m = /^(?:不含|不包含|不要含|不得含|不出现|不存在|没有)\s*[:：]?\s*(.+)$/u.exec(clause))) {
+      out.push({ op: 'notContains', value: unquote(m[1].trim()) })
+      continue
+    }
+    if ((m = /^(?:含|包含|含有|出现|存在|包括)\s*[:：]?\s*(.+)$/u.exec(clause))) {
+      out.push({ op: 'contains', value: unquote(m[1].trim()) })
+      continue
+    }
+    if ((m = /^(?:匹配|匹配正则|正则|regex|matches?)\s*[:：]?\s*\/?(.+?)\/?\s*$/iu.exec(clause))) {
+      out.push({ op: 'regex', value: m[1] })
+      continue
+    }
+    if ((m = /^行数\s*(==|=|<=|>=|<|>|≤|≥)?\s*(\d+)\s*$/u.exec(clause))) {
+      const symbol = m[1] ?? '='
+      const op = { '=': 'eq', '==': 'eq', '<': 'lt', '>': 'gt', '<=': 'lte', '>=': 'gte', '≤': 'lte', '≥': 'gte' }[symbol] ?? 'eq'
+      out.push({ op: `lines_${op}`, value: Number(m[2]) })
+      continue
+    }
+    if ((m = /^(?:非空|不为空|存在)\s*$/u.exec(clause))) {
+      out.push({ op: 'nonEmpty' })
+      continue
+    }
+    out.push({ op: 'unknown', value: clause })
+  }
+  return out
+}
+
+/**
+ * @param {string} markdown
+ * @returns {{
+ *   frontmatter: Record<string,string>, goal: string, constraints: string[],
+ *   items: Array<{id:string,text:string,evidence:object,doneInFile:boolean,line:number}>,
+ *   warnings: string[], body: string
+ * }}
+ */
+export function parseTask(markdown) {
+  const body = normalizeNewlines(markdown)
+  const lines = body.split('\n')
+  const warnings = []
+  let frontmatter = {}
+  let cursor = 0
+
+  if (lines.length > 0 && RE_FM.test(lines[0])) {
+    let end = -1
+    for (let i = 1; i < lines.length; i++) {
+      if (RE_FM.test(lines[i])) { end = i; break }
+    }
+    if (end > 0) {
+      frontmatter = parseFrontmatter(lines.slice(1, end))
+      cursor = end + 1
+    } else {
+      warnings.push('前置区（---）没有闭合，已忽略')
+    }
+  }
+
+  let goal = ''
+  const constraints = []
+  const items = []
+  let section = null
+  let goalLines = []
+
+  for (let i = cursor; i < lines.length; i++) {
+    const line = lines[i]
+    const heading = RE_HEADING.exec(line)
+    if (heading) {
+      section = sectionKey(heading[2])
+      continue
+    }
+    if (section === 'goal') {
+      if (line.trim() !== '') goalLines.push(line.trim())
+      continue
+    }
+    if (section === 'constraints') {
+      const m = /^\s*[-*]\s+(.+?)\s*$/.exec(line)
+      if (m) constraints.push(m[1])
+      continue
+    }
+    if (section === 'acceptance') {
+      const m = RE_ITEM.exec(line)
+      if (!m) continue
+      const [, mark, explicitId, rest] = m
+      const split = splitEvidence(rest)
+      if (split.text === '') {
+        warnings.push(`第 ${i + 1} 行的验收项没有句子`)
+        continue
+      }
+      items.push({
+        id: (explicitId ?? '').trim() || `A${items.length + 1}`,
+        text: split.text,
+        evidence: parseEvidence(split.evidenceRaw),
+        doneInFile: mark.toLowerCase() === 'x',
+        line: i,
+      })
+    }
+  }
+
+  goal = goalLines.join(' ').trim()
+
+  // 重复 id 直接报错型警告（后面按 id 对齐就不可靠了）
+  const seen = new Set()
+  for (const item of items) {
+    if (seen.has(item.id)) warnings.push(`验收项 id 重复：${item.id}`)
+    seen.add(item.id)
+  }
+  if (items.length === 0) warnings.push('验收项为空')
+  if (items.length > 12) warnings.push(`验收项 ${items.length} 条，太细了，合并一下（建议 3~7 条）`)
+  for (const item of items) {
+    if (item.evidence.kind === 'none') warnings.push(`${item.id} 没有写证据类型，将按「未验证」处理`)
+    if (item.evidence.kind === 'unknown') warnings.push(`${item.id} 的证据类型无法识别：${item.evidence.raw}`)
+  }
+
+  return { frontmatter, goal, constraints, items, warnings, body }
+}
+
+/** 单条验收项的指纹：句子或证据任一变化，旧判定立即作废。 */
+export function itemDigest(item) {
+  const evidence = item.evidence ?? {}
+  const shape = evidence.kind === 'command'
+    ? `command:${evidence.command}:${evidence.cwd ?? ''}`
+    : evidence.kind === 'file'
+      ? `file:${evidence.path}:${JSON.stringify(evidence.assertions ?? [])}`
+      : evidence.kind
+  return sha256(`${item.id}\u0000${item.text}\u0000${shape}`)
+}
+
+/** 整份清单指纹（不含前置区里的 status，因为那是插件会改写的）。 */
+export function planDigest(parsed) {
+  const itemPart = parsed.items.map((it) => `${it.id}|${it.text}|${JSON.stringify(it.evidence ?? {})}`).join('\n')
+  return sha256(`${parsed.goal}\n${parsed.constraints.join('\n')}\n${itemPart}`)
+}
+
+/** 生成空清单骨架。 */
+export function skeleton({ slug, created, ambiguity = 0, goal = '', constraints = [], items = [], status = 'open' }) {
+  const fm = [
+    '---',
+    `task: ${slug || 'task'}`,
+    `created: ${created || new Date().toISOString()}`,
+    `status: ${status}`,
+    `ambiguity: ${Math.round(ambiguity)}`,
+    '---',
+    '',
+    '# 目标',
+    goal || '[待补充：一句话说清要什么]',
+    '',
+    '## 关键约束',
+    ...(constraints.length > 0 ? constraints.map((c) => `- ${c}`) : ['- [待补充：会改变实现方式的约束，例如版本、范围、不能动的东西]']),
+    '',
+    '## 验收项',
+    ...(items.length > 0 ? items.map((it) => `- [ ] ${it.id} ${it.text} | 证据: ${it.evidence}`) : [
+      '- [ ] A1 [待补充：可判定真假的句子] | 证据: command `echo TODO`',
+    ]),
+    '',
+  ]
+  return fm.join('\n')
+}
+
+/**
+ * 把判定结果回写进 TASK.md 的勾选标记与前置区 status，**其余字节原样保留**。
+ * 用户手改的其它内容不会被吃掉。
+ */
+export function applyVerdicts(markdown, verdictById, opts = {}) {
+  const body = normalizeNewlines(markdown)
+  const lines = body.split('\n')
+  let inAcceptance = false
+  let changed = false
+  let fmStatusLine = -1
+  let fmEnd = -1
+
+  if (lines.length > 0 && RE_FM.test(lines[0])) {
+    for (let i = 1; i < lines.length; i++) if (RE_FM.test(lines[i])) { fmEnd = i; break }
+  }
+
+  for (let i = 0; i < lines.length; i++) {
+    if (i > 0 && i < fmEnd && /^\s*status\s*:/iu.test(lines[i])) fmStatusLine = i
+    const heading = RE_HEADING.exec(lines[i])
+    if (heading) { inAcceptance = sectionKey(heading[2]) === 'acceptance'; continue }
+    if (!inAcceptance) continue
+    const m = RE_ITEM.exec(lines[i])
+    if (!m) continue
+    const [, mark, explicitId, rest] = m
+    const split = splitEvidence(rest)
+    const fallbackId = null
+    const id = (explicitId ?? '').trim() || fallbackId
+    if (!id) continue
+    const verdict = verdictById[id]
+    if (!verdict) continue
+    const shouldCheck = verdict.verdict === VERDICTS.PASS
+    const isChecked = mark.toLowerCase() === 'x'
+    if (shouldCheck === isChecked) continue
+    lines[i] = lines[i].replace(/\[[ xX]\]/u, shouldCheck ? '[x]' : '[ ]')
+    changed = true
+  }
+
+  if (opts.status && fmStatusLine >= 0) {
+    const next = lines[fmStatusLine].replace(/(status\s*:\s*).*$/iu, `$1${opts.status}`)
+    if (next !== lines[fmStatusLine]) { lines[fmStatusLine] = next; changed = true }
+  }
+
+  return { markdown: lines.join('\n'), changed }
+}
+
+/** 空清单 + 写操作 + 高含糊度 → 至少要 1 条真实验收项才算开始。 */
+export function needsSkeleton(parsed, { write, ambiguity, threshold = 70 }) {
+  if (!write) return false
+  if (ambiguity <= threshold) return false
+  const hasReal = parsed.items.some((it) => !isPlaceholderItem(it))
+  return !hasReal
+}
+
+/** 占位验收项：骨架生成出来的「待补充」，既不算数也不该被真的执行。 */
+export function isPlaceholderItem(item) {
+  const text = String(item?.text ?? '')
+  const raw = String(item?.evidence?.raw ?? '')
+  return /\[待补充/u.test(text) || /\bTODO\b/u.test(raw) || /\[待补充/u.test(raw)
+}
+
+/** 清单里有没有至少一条真人写出来的验收项。 */
+export function hasRealItems(parsed) {
+  return (parsed?.items ?? []).some((it) => !isPlaceholderItem(it))
+}

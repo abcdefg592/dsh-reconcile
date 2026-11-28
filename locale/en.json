@@ -1,0 +1,30 @@
+{
+  "meta": {
+    "title": "交账 (Reconcile)",
+    "description": "Fact-first clarification before asking, zero-model ambiguity scoring, and an evidence-backed acceptance ledger: TASK.md declares what done means, the plugin alone runs the checks and writes TASK.evidence.json, and the closing line 未达标：N 项 is rendered by the plugin so the model cannot delete it.",
+    "detail": "docs/DETAIL.md"
+  },
+  "ui": {
+    "title": "交账",
+    "hintAsk": "帮我问清楚",
+    "probeAndAsk": "先查再问",
+    "scoreLabel": "含糊度",
+    "bandNone": "不打断",
+    "bandHint": "轻提示",
+    "bandPanel": "先问再动手",
+    "reconcile": "对账",
+    "recheck": "重新对账",
+    "pass": "通过",
+    "fail": "未通过",
+    "unverified": "未验证",
+    "unmet": "未达标",
+    "manualPass": "我确认通过",
+    "noTask": "工作区里没有 TASK.md",
+    "createTask": "生成清单",
+    "close": "收起",
+    "expand": "展开全部",
+    "stale": "清单已变更，需重新对账",
+    "rewriteDraft": "补成一句能执行的话",
+    "fallbackOption": "我不知道，你替我定"
+  }
+}

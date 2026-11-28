@@ -1,0 +1,30 @@
+{
+  "meta": {
+    "title": "交账",
+    "description": "先核事实再问意图、零模型调用的含糊度打分、以及收工时的证据对账。TASK.md 写清什么算做完，判定与证据只由插件写入 TASK.evidence.json，收尾那一行「未达标：N 项」由插件渲染，模型删不掉。",
+    "detail": "docs/DETAIL.md"
+  },
+  "ui": {
+    "title": "交账",
+    "hintAsk": "帮我问清楚",
+    "probeAndAsk": "先查再问",
+    "scoreLabel": "含糊度",
+    "bandNone": "不打断",
+    "bandHint": "轻提示",
+    "bandPanel": "先问再动手",
+    "reconcile": "对账",
+    "recheck": "重新对账",
+    "pass": "通过",
+    "fail": "未通过",
+    "unverified": "未验证",
+    "unmet": "未达标",
+    "manualPass": "我确认通过",
+    "noTask": "工作区里没有 TASK.md",
+    "createTask": "生成清单",
+    "close": "收起",
+    "expand": "展开全部",
+    "stale": "清单已变更，需重新对账",
+    "rewriteDraft": "补成一句能执行的话",
+    "fallbackOption": "我不知道，你替我定"
+  }
+}

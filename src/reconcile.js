@@ -1,0 +1,278 @@
+/**
+ * 机制三的编排：读 TASK.md → 逐条判定 → **只有这里**能写 TASK.evidence.json → 回写 TASK.md 勾选。
+ *
+ * 防伪造的关键点：
+ * 1. 判定结果只有本模块写，且每次判定都整份重写（模型改过的痕迹一律被覆盖）。
+ * 2. 每条证据带 item digest；TASK.md 里那条句子一改，旧判定立刻失效（不是「仍算通过」）。
+ * 3. planDigest 对不上 = 清单被改过 → 全部判定作废，要求重新对账。
+ */
+import {
+  TASK_FILE, EVIDENCE_FILE, VERDICTS, normalizeNewlines, parseTask, planDigest, itemDigest,
+  applyVerdicts, skeleton, hasRealItems, isPlaceholderItem,
+} from './taskfile.js'
+import { judgeAll, summarize, formatReport, headlineFor } from './evidence.js'
+
+export const WRITER = 'dsh-reconcile/1.0.0'
+export const EVIDENCE_VERSION = 1
+
+function emptyEvidence(meta = {}) {
+  return {
+    version: EVIDENCE_VERSION,
+    writer: WRITER,
+    task: meta.task ?? null,
+    cwd: meta.cwd ?? null,
+    checkedAt: meta.checkedAt ?? null,
+    planDigest: meta.planDigest ?? null,
+    items: {},
+    /** 仅供阅读的镜像：判定从不读它（见 reconcile() 里的说明）。 */
+    manualDecisionsFromUi: {},
+    summary: { total: 0, pass: 0, fail: 0, unverified: 0, unmet: 0 },
+    headline: '未达标：0 项',
+  }
+}
+
+/** 读 + 解析 TASK.md。文件不存在返回 null。 */
+export async function readTask(io) {
+  const path = io.join(io.cwd, TASK_FILE)
+  let raw
+  try {
+    raw = await io.readText(path)
+  } catch {
+    return null
+  }
+  if (raw === null || raw === undefined) return null
+  const parsed = parseTask(raw)
+  return { path, raw, parsed }
+}
+
+/** 读上次的 evidence，不判定。 */
+export async function readEvidence(io) {
+  const path = io.join(io.cwd, EVIDENCE_FILE)
+  try {
+    const raw = await io.readText(path)
+    if (!raw) return { path, data: null, error: 'empty' }
+    const data = JSON.parse(raw)
+    if (!data || typeof data !== 'object') return { path, data: null, error: 'not-object' }
+    return { path, data, error: null }
+  } catch (error) {
+    const missing = error?.code === 'ENOENT'
+    return { path, data: null, error: missing ? null : `parse-failed: ${error?.message ?? error}` }
+  }
+}
+
+/**
+ * 把 evidence 叠到当前清单上，得到「给 UI 看的判定」。
+ * 这里不执行任何命令：只核对指纹，把过期/被改过的项降级成未验证。
+ */
+export function overlay(parsed, evidence, { cwd } = {}) {
+  const verdicts = {}
+  const currentDigest = planDigest(parsed)
+  const evidenceIsForThisPlan = Boolean(evidence && evidence.planDigest && evidence.planDigest === currentDigest)
+  for (const item of parsed.items) {
+    const record = evidence?.items?.[item.id]
+    const digest = itemDigest(item)
+    if (!record) {
+      verdicts[item.id] = {
+        id: item.id, text: item.text, verdict: VERDICTS.UNVERIFIED,
+        reason: evidence ? '这次没有这条的记录' : '还没对账过',
+        stale: true,
+      }
+      continue
+    }
+    if (!evidenceIsForThisPlan || record.digest !== digest) {
+      verdicts[item.id] = {
+        id: item.id, text: item.text, verdict: VERDICTS.UNVERIFIED,
+        reason: '清单已变更（或未对账过），这条的旧判定已作废，需要重新对账',
+        stale: true,
+      }
+      continue
+    }
+    verdicts[item.id] = { id: item.id, text: item.text, ...record, stale: false }
+  }
+  return { verdicts, planDigest: currentDigest, evidenceIsForThisPlan, checkedAt: evidence?.checkedAt ?? null, cwd }
+}
+
+/** 从 verdicts 得到给最终答复的那一行。 */
+export function headlineFromVerdicts(verdicts) {
+  const list = Object.values(verdicts)
+  const unmet = list.filter((v) => v.verdict !== VERDICTS.PASS)
+  return `未达标：${unmet.length} 项`
+}
+
+/**
+ * 「现在该给 UI 看哪份结果」的唯一判定。
+ *
+ * 内存里的判定只有在**清单自那次对账后没变过**（planDigest 相同）时才配当当前结果；
+ * 否则一律走 overlay：旧判定全部作废，标记 stale，要求重新对账。
+ * 这条规则单独抽出来是为了能离线单测——否则「改了句子却还显示通过」这种缺陷只能靠人眼看出来。
+ */
+export function currentVerdict(parsed, evidence, memory) {
+  const digest = planDigest(parsed)
+  if (memory?.ok && memory.planDigest && memory.planDigest === digest) {
+    return { source: 'memory', stale: false, verdicts: memory, headline: memory.headline, checkedAt: memory.checkedAt ?? null }
+  }
+  const overlaid = overlay(parsed, evidence)
+  return {
+    source: 'overlay',
+    stale: Boolean(memory?.ok) || !overlaid.evidenceIsForThisPlan,
+    verdicts: {
+      ok: true,
+      results: Object.values(overlaid.verdicts),
+      headline: headlineFromVerdicts(overlaid.verdicts),
+      report: reportFromVerdicts(overlaid.verdicts),
+      summary: null,
+    },
+    headline: headlineFromVerdicts(overlaid.verdicts),
+    checkedAt: overlaid.checkedAt ?? null,
+  }
+}
+
+export function reportFromVerdicts(verdicts) {
+  const list = Object.values(verdicts).map((v) => ({
+    id: v.id,
+    text: v.text,
+    verdict: v.verdict === VERDICTS.PASS ? VERDICTS.PASS : v.verdict === VERDICTS.FAIL ? VERDICTS.FAIL : VERDICTS.UNVERIFIED,
+    reason: v.reason,
+    evidence: v.evidence,
+  }))
+  return formatReport(list)
+}
+
+/**
+ * 正式对账：判定 + 落盘 + 回写勾选。
+ * @param {object} io {cwd, join, readText, writeText, exec, readFile, manualDecisions, now}
+ */
+export async function reconcile(io) {
+  const task = await readTask(io)
+  if (!task) {
+    return {
+      ok: false,
+      code: 'NO_TASK',
+      message: `工作区里没有 ${TASK_FILE}；先建清单再对账。`,
+      headline: null,
+    }
+  }
+  const { parsed, raw, path } = task
+
+  if (!hasRealItems(parsed)) {
+    const onlyPlaceholders = parsed.items.length > 0
+    const emptySummary = { total: 0, pass: 0, fail: 0, unverified: 0, unmet: 0, manual: 0, manualShare: 0 }
+    return {
+      ok: false,
+      code: onlyPlaceholders ? 'NO_REAL_ITEMS' : 'NO_ITEMS',
+      message: onlyPlaceholders
+        ? `${TASK_FILE} 里只有占位的「待补充」项，补 1 条真实验收项才算开始。`
+        : `${TASK_FILE} 里没有验收项，无法对账。至少补 1 条可判定真假的句子。`,
+      parsed,
+      warnings: parsed.warnings,
+      path,
+      report: {
+        lines: ['对账：0/0 通过，未达标 0 项', `⚠ 清单未建：${onlyPlaceholders ? '只有占位项' : '没有验收项'}，先补清单`],
+        headline: '未达标：清单未建',
+        summary: emptySummary,
+      },
+      summary: emptySummary,
+      headline: '未达标：清单未建',
+    }
+  }
+
+  // 人工判定只认**本进程内存**里、由 UI 路由写入的记录。
+  // 不读 evidence.json 里的 manual：那个文件模型也能写，读了就等于给它一个伪造通道
+  // （实测过：伪造 manual 后下一次对账会把 A4 判成通过）。
+  // 代价：进程重启后人工通过会退回「未验证」，需要重新点一次——安全优先。
+  const manualDecisions = { ...(io.manualDecisions ?? {}) }
+
+  const results = await judgeAll(parsed.items.filter((item) => !isPlaceholderItem(item)), {
+    cwd: io.cwd,
+    exec: io.exec,
+    readFile: io.readFile,
+    resolve: io.resolve,
+    signal: io.signal,
+    defaultTimeoutMs: io.defaultTimeoutMs,
+    manualDecisions,
+  })
+
+  const checkedAt = new Date(io.now?.() ?? Date.now()).toISOString()
+  const digest = planDigest(parsed)
+  const evidence = emptyEvidence({ task: parsed.frontmatter?.task ?? null, cwd: io.cwd, checkedAt, planDigest: digest })
+  evidence.manualDecisionsFromUi = manualDecisions
+  for (const result of results) {
+    const item = parsed.items.find((it) => it.id === result.id)
+    evidence.items[result.id] = {
+      digest: itemDigest(item),
+      verdict: result.verdict,
+      reason: result.reason,
+      evidence: result.evidence,
+      checkedAt,
+    }
+  }
+  const summary = summarize(results)
+  evidence.summary = summary
+  evidence.headline = headlineFor(results)
+
+  const evidencePath = io.join(io.cwd, EVIDENCE_FILE)
+  await io.writeText(evidencePath, `${JSON.stringify(evidence, null, 2)}\n`)
+
+  // 回写 TASK.md 的勾选 + status（只动这两处，其余字节保留）
+  const verdictById = Object.fromEntries(results.map((r) => [r.id, r]))
+  const previousStatus = parsed.frontmatter?.status ?? 'open'
+  const nextStatus = summary.unmet === 0 ? 'closed' : (previousStatus === 'closed' ? 'doing' : 'doing')
+  const rewritten = applyVerdicts(raw, verdictById, { status: nextStatus })
+  if (rewritten.changed) {
+    try {
+      await io.writeText(path, rewritten.markdown)
+    } catch {
+      // 清单回写失败不影响判定本身；evidence 已经是权威
+    }
+  }
+
+  const report = formatReport(results)
+  return {
+    ok: true,
+    code: summary.unmet === 0 ? 'ALL_PASS' : 'UNMET',
+    parsed,
+    path,
+    evidencePath,
+    evidence,
+    results,
+    summary,
+    report,
+    headline: report.headline,
+    warnings: parsed.warnings,
+    checkedAt,
+  }
+}
+
+/** 建清单骨架（模型或 UI 都可以调用；永远走这里保证格式）。 */
+export async function writeSkeleton(io, input = {}) {
+  const markdown = skeleton(input)
+  const path = io.join(io.cwd, TASK_FILE)
+  await io.writeText(path, normalizeNewlines(markdown))
+  return { path, markdown }
+}
+
+/** 人工判定（用户点「通过」/「不通过」）。只允许写 manual 类型的项。 */
+export async function setManual(io, itemId, verdict, note) {
+  if (verdict !== VERDICTS.PASS && verdict !== VERDICTS.FAIL) {
+    return { ok: false, message: `人工判定只能是 pass 或 fail，收到 ${verdict}` }
+  }
+  const task = await readTask(io)
+  if (!task) return { ok: false, message: `没有 ${TASK_FILE}` }
+  const item = task.parsed.items.find((it) => it.id === itemId)
+  if (!item) return { ok: false, message: `没有验收项 ${itemId}` }
+  if (item.evidence.kind !== 'manual') {
+    return { ok: false, message: `${itemId} 的证据类型是 ${item.evidence.kind}，以插件实测为准，人工不能改判` }
+  }
+  const previous = await readEvidence(io)
+  const data = previous.data ?? emptyEvidence({ task: task.parsed.frontmatter?.task ?? null, cwd: io.cwd })
+  data.manualDecisionsFromUi = data.manualDecisionsFromUi ?? {}
+  const decision = {
+    verdict,
+    by: io.actor ?? 'user',
+    at: new Date(io.now?.() ?? Date.now()).toISOString(),
+    note: note ?? undefined,
+  }
+  data.manualDecisionsFromUi[itemId] = decision
+  await io.writeText(io.join(io.cwd, EVIDENCE_FILE), `${JSON.stringify(data, null, 2)}\n`)
+  return { ok: true, itemId, verdict, decision }
+}
