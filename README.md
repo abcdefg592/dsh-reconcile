@@ -83,6 +83,8 @@ DeepSeek Harness 插件：**先核事实、再决定问不问、收工对账**�
     zeroTargetEscalation: true   # 零目标写操作升级为「先问再动手」
     deicticEscalation: true      # 指代 + 已过提示线升级为「先核事实再问」
     logScores: true          # 把分值构成写进会话日志
+    scoreLogMode: threshold  # threshold | always：什么时候把分值写进会话日志
+    autoCheckCommands: true # 收尾自动对账要不要真跑 command 证据（清单里有 pnpm test 时可关）
     gateWrites: false        # 打开后：高含糊度的写操作在提问前会被挡住
     commandTimeoutMs: 120000 # command 证据的超时
     autoCheck: true          # 每个 turn 收尾自动对账

@@ -204,6 +204,32 @@ window.__ModuleLoader__.load({
     const verdictStyle = (verdict) => (verdict === 'pass' ? S.okBadge : verdict === 'fail' ? S.dangerBadge : S.badge)
     const marker = (verdict) => (verdict === 'pass' ? '✓' : verdict === 'fail' ? '✗' : '○')
 
+    /**
+     * /state 的模块级缓存。长会话里每个已完成的 turn 都挂一个收尾组件、各自拉一次同一份清单，
+     * 所以这里做 2s TTL + in-flight 合并；点「重新对账」走 fresh 绕过缓存。
+     */
+    const stateCache = new Map()
+    async function fetchState(sessionId, options = {}) {
+      const key = String(sessionId)
+      const now = Date.now()
+      const hit = stateCache.get(key)
+      if (!options.fresh && hit) {
+        if (hit.promise) return hit.promise
+        if (now - hit.at < 2000) return hit.data
+      }
+      const promise = getJson(`/state?sessionId=${encodeURIComponent(key)}`)
+        .then((data) => {
+          stateCache.set(key, { at: Date.now(), data })
+          return data
+        })
+        .catch((error) => {
+          stateCache.delete(key)
+          throw error
+        })
+      stateCache.set(key, { at: now, promise })
+      return promise
+    }
+
     function useLocale(props) {
       return useCallback((key) => {
         if (typeof props?.t === 'function') {
@@ -226,10 +252,10 @@ window.__ModuleLoader__.load({
       const [status, setStatus] = useState(null)
       const alive = useRef(true)
 
-      const load = useCallback(async () => {
+      const load = useCallback(async (fresh = false) => {
         if (!sessionId) return
         try {
-          const data = await getJson(`/state?sessionId=${encodeURIComponent(String(sessionId))}`)
+          const data = await fetchState(sessionId, { fresh })
           if (alive.current) { setState(data?.state ?? null); setError(null) }
         } catch (reason) {
           if (alive.current) setError(reason instanceof Error ? reason.message : String(reason))
@@ -262,7 +288,7 @@ window.__ModuleLoader__.load({
               text: String(data?.result?.message ?? data?.result?.code ?? t('checkFailed')),
             })
           }
-          await load()
+          await load(true)
         } catch (reason) {
           const message = reason instanceof Error ? reason.message : String(reason)
           if (alive.current) {
@@ -286,7 +312,7 @@ window.__ModuleLoader__.load({
         try {
           await postJson('/manual', { sessionId, itemId, verdict: 'pass' })
           if (alive.current) setStatus({ kind: 'ok', text: `${itemId} · ${t('manualPass')}` })
-          await load()
+          await load(true)
         } catch (reason) {
           const message = reason instanceof Error ? reason.message : String(reason)
           if (alive.current) setStatus({ kind: 'err', text: `${t('checkFailed')}：${message}` })
@@ -607,7 +633,12 @@ window.__ModuleLoader__.load({
         }
       }, [draft, inputActions, sessionId])
 
-      if (!score || score.band === 'none' || score.raw <= 0) return null
+      if (!score) return null
+      // 与输入框下方那排保持同一规则：有文字就一定有一行读数，只是分数低时不带按钮。
+      if (score.band === 'none' || score.raw <= 0) {
+        return h('span', { style: { color: T.muted, fontSize: 11 }, 'data-dsh-plugin': 'dsh-reconcile' },
+          `${t('scoreLabel')} ${score.raw} · ${t('bandNone')}`)
+      }
       return h('div', { style: { display: 'inline-flex', alignItems: 'center', gap: 6 }, 'data-dsh-plugin': 'dsh-reconcile' },
         h('span', { style: S.badge, title: score.line ?? '' }, `${t('scoreLabel')} ${score.raw}`),
         h('button', {

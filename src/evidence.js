@@ -102,6 +102,16 @@ export async function judgeItem(item, io) {
   const evidence = item.evidence ?? { kind: 'none' }
 
   if (evidence.kind === 'command') {
+    if (io.skipCommands) {
+      // 自动对账可以选择不跑命令（清单里有 pnpm test 时每轮重跑很贵）。
+      // 这不是「通过」，是三态里的「未验证」，并写明为什么。
+      return {
+        ...base,
+        verdict: VERDICTS.UNVERIFIED,
+        reason: '自动对账不跑命令（autoCheckCommands=false）；手动对账会执行',
+        evidence: { kind: 'command', command: evidence.command },
+      }
+    }
     if (typeof io.exec !== 'function') {
       return { ...base, verdict: VERDICTS.UNVERIFIED, reason: REASON.BLOCKED, evidence: { kind: 'command', command: evidence.command } }
     }

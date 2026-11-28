@@ -315,6 +315,15 @@ ambiguity: 82
     assert.match(r.reason, /只读|禁止/)
   })
 
+  await testAsync('判定：自动对账可跳过命令 → 判未验证，不是通过（autoCheckCommands=false）', async () => {
+    const item = { id: 'A1', text: '测试通过', evidence: { kind: 'command', command: 'pnpm test' } }
+    let ran = false
+    const r = await judgeItem(item, mkio({ skipCommands: true, exec: async () => { ran = true; return { exitCode: 0, stdout: '', stderr: '' } } }))
+    assert.equal(ran, false, '不该真的起进程')
+    assert.equal(r.verdict, VERDICTS.UNVERIFIED)
+    assert.match(r.reason, /autoCheckCommands|不跑命令/)
+  })
+
   await testAsync('判定：命令抛异常 → 未验证并写原因', async () => {
     const item = { id: 'A9', text: '能跑', evidence: { kind: 'command', command: 'x' } }
     const r = await judgeItem(item, mkio({ exec: async () => { throw new Error('spawn EACCES') } }))
