@@ -1,9 +1,33 @@
 {
   "name": "dsh-reconcile",
   "version": "0.1.0",
-  "private": true,
   "type": "module",
   "description": "交账 — fact-first clarification, heuristic ambiguity scoring, and an evidence-backed end-of-task reconciliation ledger",
+  "license": "MIT",
+  "author": {
+    "name": "<你的名字>",
+    "url": "https://github.com/<你的账号>"
+  },
+  "homepage": "https://github.com/<你的账号>/dsh-reconcile#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/<你的账号>/dsh-reconcile.git"
+  },
+  "bugs": {
+    "url": "https://github.com/<你的账号>/dsh-reconcile/issues"
+  },
+  "keywords": [
+    "dsh-plugin",
+    "deepseek-harness",
+    "reconcile",
+    "acceptance",
+    "verification",
+    "evidence",
+    "ambiguity"
+  ],
+  "engines": {
+    "dsh": ">=0.2.2-rc.5"
+  },
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
@@ -13,16 +37,19 @@
   "files": [
     "index.js",
     "client.js",
+    "host",
     "cordis.patch.yml",
     "src",
     "locale/*.json",
     "docs",
     "icon.svg",
     "README.md",
+    "LICENSE",
     "test"
   ],
   "scripts": {
-    "selfcheck": "node test/selfcheck.mjs"
+    "selfcheck": "node test/selfcheck.mjs",
+    "test": "node test/selfcheck.mjs"
   },
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml" },
@@ -31,5 +58,8 @@
       "immediately": true,
       "inject": ["@deepseek-ai/dsh-client-ui-conversation"]
     }
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }
