@@ -127,6 +127,7 @@ const taskState = {
   headline: '未达标：1 项',
   needsSkeleton: false,
   band: 'task',
+  touched: true,
   score: scoreObject,
 }
 
@@ -147,6 +148,7 @@ const CASES = [
   { name: 'HeroHint/有分数', slot: 'conversation.hero.options', draft: '改一下那个页面', seed: [scoreObject] },
   { name: 'ReconcileTail/无状态', slot: 'conversation.chat.turnTail', draft: '', seed: [undefined] },
   { name: 'ReconcileTail/完整状态', slot: 'conversation.chat.turnTail', draft: '', seed: [taskState] },
+  { name: 'ReconcileTail/有清单但本会话没用过（应不渲染）', slot: 'conversation.chat.turnTail', draft: '', seed: [{ ...taskState, touched: false }], expectNull: true },
   { name: 'ReconcileTail/读取失败', slot: 'conversation.chat.turnTail', draft: '', seed: [undefined, false, false, 'not found'] },
 ]
 
@@ -161,6 +163,7 @@ for (const testCase of CASES) {
     assert.equal(typeof Component, 'function', `${testCase.name}: 拿不到组件函数`)
     const out = Component(propsFor(testCase.draft))
     assert.ok(out === null || typeof out === 'object', `${testCase.name}: 返回值既不是元素也不是 null（${typeof out}）`)
+    if (testCase.expectNull) assert.equal(out, null, `${testCase.name}: 本应不渲染，却返回了元素`)
     passed++
   } catch (error) {
     failures.push(`${testCase.name}: ${error?.name ?? 'Error'}: ${error?.message ?? error}`)

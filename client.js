@@ -534,6 +534,10 @@ function formatScore(result) {
       }
       const verdict = state.verdict
       const task = state.task
+      // 归属：只在本会话真的用过交账（工具调用/对账）时才渲染这行。
+      // TASK.md 是**工作区**级的，同一工作区里别的任务留下的清单不该出现在这里。
+      const touched = Boolean(state.touched)
+      if (task && !touched) return null
       if (!task && !(state.score && state.score.band === 'panel')) return null
 
       const results = Array.isArray(verdict?.results) ? verdict.results : []
@@ -549,7 +553,7 @@ function formatScore(result) {
 
       return h('div', { style: S.wrap, 'data-dsh-plugin': 'dsh-reconcile' },
         h('div', { style: S.row },
-          h('span', { style: { ...S.badge } }, t('title')),
+          h('span', { style: { ...S.badge } }, task?.slug ? `${t('title')} · ${task.slug}` : t('title')),
           task
             ? h('span', { style: zeroMet ? S.headlineOk : S.headline, 'data-reconcile-headline': '1' }, headline)
             : h('span', { style: S.headline }, headline),

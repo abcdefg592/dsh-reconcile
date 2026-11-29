@@ -106,6 +106,7 @@ export function apply(ctx, rawConfig = {}) {
 
   const runCheck = async (agent, { skipCommands = false } = {}) => {
     const io = ioFor(agent)
+    stateOf(agent?.session?.id).touched = true
     if (skipCommands) io.skipCommands = true
     const result = await reconcile(io)
     const entry = stateOf(agent?.session?.id)
@@ -205,6 +206,9 @@ export function apply(ctx, rawConfig = {}) {
       quality: verdicts?.report?.quality ?? null,
       score: entry.score ?? null,
       probe: entry.probe ?? null,
+      // 本会话是否真的用过交账（工具调用/对账）。用于 UI 决定要不要渲染收尾行，
+      // 避免「同一个工作区里另一个任务留下的 TASK.md」被塞到无关会话。
+      touched: Boolean(entry.touched),
       tampered: Boolean(entry.tampered),
       band: task ? 'task' : (entry.score?.band ?? 'none'),
     }
@@ -265,6 +269,7 @@ export function apply(ctx, rawConfig = {}) {
       const agent = exec.agent
       if (!agent) throw new Error('reconcile 需要在一个会话里调用')
       const action = String(args?.action ?? 'status')
+      stateOf(agent.session?.id).touched = true
       const startedAt = Date.now()
       log('info', 'reconcile start', { action })
       try {
@@ -356,6 +361,7 @@ export function apply(ctx, rawConfig = {}) {
       const agent = exec.agent
       if (!agent) throw new Error('probe_intent 需要在一个会话里调用')
       const entry = stateOf(agent.session.id)
+      entry.touched = true
       const request = typeof args?.request === 'string' && args.request.trim() !== ''
         ? args.request
         : (entry.lastUserText ?? '')
