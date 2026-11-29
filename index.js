@@ -106,7 +106,10 @@ export function apply(ctx, rawConfig = {}) {
 
   const runCheck = async (agent, { skipCommands = false } = {}) => {
     const io = ioFor(agent)
-    stateOf(agent?.session?.id).touched = true
+    const checkedEntry = stateOf(agent?.session?.id)
+    checkedEntry.touched = true
+    // 只有真正对过账的会话才拥有这份清单的收尾行
+    checkedEntry.mine = true
     if (skipCommands) io.skipCommands = true
     const result = await reconcile(io)
     const entry = stateOf(agent?.session?.id)
@@ -209,6 +212,10 @@ export function apply(ctx, rawConfig = {}) {
       // 本会话是否真的用过交账（工具调用/对账）。用于 UI 决定要不要渲染收尾行，
       // 避免「同一个工作区里另一个任务留下的 TASK.md」被塞到无关会话。
       touched: Boolean(entry.touched),
+      // 更严格的一条：这份清单是不是**本会话**产出/对账过的。
+      // TASK.md 是工作区级的，两个会话共用同一份，只看 touched 会串台。
+      mine: Boolean(entry.mine),
+      taskSession: task?.frontmatter?.session ? String(task.frontmatter.session) : null,
       tampered: Boolean(entry.tampered),
       band: task ? 'task' : (entry.score?.band ?? 'none'),
     }
@@ -278,6 +285,7 @@ export function apply(ctx, rawConfig = {}) {
         return textResult([current])
       }
       if (action === 'open') {
+        stateOf(agent.session?.id).mine = true
         const io = ioFor(agent)
         const items = Array.isArray(args?.items) ? args.items : []
         const normalized = items
@@ -288,6 +296,7 @@ export function apply(ctx, rawConfig = {}) {
           slug: String(args?.task ?? 'task').replace(/[^\w.-]+/gu, '-').slice(0, 60) || 'task',
           created: new Date().toISOString(),
           ambiguity: Number(args?.ambiguity ?? 0),
+          session: agent.session?.id ? String(agent.session.id) : null,
           goal: typeof args?.goal === 'string' ? args.goal : '',
           constraints: Array.isArray(args?.constraints) ? args.constraints.map(String) : [],
           items: normalized,
@@ -555,10 +564,12 @@ export function apply(ctx, rawConfig = {}) {
               threshold: config.panelThreshold,
             })
             if (shouldCreate) {
+              entry.mine = true
               const written = await writeSkeleton(io, {
                 slug: slugOf(text),
                 created: new Date().toISOString(),
                 ambiguity: score.raw,
+                session: agent.session?.id ? String(agent.session.id) : null,
               })
               entry.autoSkeleton = {
                 created: true,

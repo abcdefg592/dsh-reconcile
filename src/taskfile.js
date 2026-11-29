@@ -246,13 +246,14 @@ export function planDigest(parsed) {
 }
 
 /** 生成空清单骨架。 */
-export function skeleton({ slug, created, ambiguity = 0, goal = '', constraints = [], items = [], status = 'open' }) {
+export function skeleton({ slug, created, ambiguity = 0, goal = '', constraints = [], items = [], status = 'open', session = null }) {
   const fm = [
     '---',
     `task: ${slug || 'task'}`,
     `created: ${created || new Date().toISOString()}`,
     `status: ${status}`,
     `ambiguity: ${Math.round(ambiguity)}`,
+    ...(session ? [`session: ${session}`] : []),
     '---',
     '',
     '# 目标',

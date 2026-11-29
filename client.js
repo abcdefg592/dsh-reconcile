@@ -534,10 +534,11 @@ function formatScore(result) {
       }
       const verdict = state.verdict
       const task = state.task
-      // 归属：只在本会话真的用过交账（工具调用/对账）时才渲染这行。
-      // TASK.md 是**工作区**级的，同一工作区里别的任务留下的清单不该出现在这里。
-      const touched = Boolean(state.touched)
-      if (task && !touched) return null
+      // 归属：TASK.md 是**工作区**级的，两个会话共用同一份 —— 只看「用过工具」会串台。
+      // 只有这份清单是本会话产出/对账过的（state.mine），或清单前置区的 session 就是本会话，才渲染。
+      const ownerMatchesSession = Boolean(state.taskSession) && String(state.taskSession) === String(sessionId)
+      const mine = Boolean(state.mine) || ownerMatchesSession
+      if (task && !mine) return null
       if (!task && !(state.score && state.score.band === 'panel')) return null
 
       const results = Array.isArray(verdict?.results) ? verdict.results : []

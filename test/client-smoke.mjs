@@ -128,6 +128,7 @@ const taskState = {
   needsSkeleton: false,
   band: 'task',
   touched: true,
+  mine: true,
   score: scoreObject,
 }
 
@@ -148,7 +149,9 @@ const CASES = [
   { name: 'HeroHint/有分数', slot: 'conversation.hero.options', draft: '改一下那个页面', seed: [scoreObject] },
   { name: 'ReconcileTail/无状态', slot: 'conversation.chat.turnTail', draft: '', seed: [undefined] },
   { name: 'ReconcileTail/完整状态', slot: 'conversation.chat.turnTail', draft: '', seed: [taskState] },
-  { name: 'ReconcileTail/有清单但本会话没用过（应不渲染）', slot: 'conversation.chat.turnTail', draft: '', seed: [{ ...taskState, touched: false }], expectNull: true },
+  { name: 'ReconcileTail/有清单但本会话没用过（应不渲染）', slot: 'conversation.chat.turnTail', draft: '', seed: [{ ...taskState, mine: false, touched: false }], expectNull: true },
+  { name: 'ReconcileTail/同工作区另一个会话的清单（应不渲染）', slot: 'conversation.chat.turnTail', draft: '', seed: [{ ...taskState, mine: false, touched: true, taskSession: 'session-other' }], expectNull: true },
+  { name: 'ReconcileTail/清单前置区 session 就是本会话（应渲染）', slot: 'conversation.chat.turnTail', draft: '', seed: [{ ...taskState, mine: false, touched: false, taskSession: 'session-smoke' }] },
   { name: 'ReconcileTail/读取失败', slot: 'conversation.chat.turnTail', draft: '', seed: [undefined, false, false, 'not found'] },
 ]
 
