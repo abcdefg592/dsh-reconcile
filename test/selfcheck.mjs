@@ -910,6 +910,25 @@ x
   })
 }
 
+/* --------------------- 9. 客户端作用域静态护栏 --------------------- */
+{
+  const src = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
+  const startOf = (name) => src.indexOf('function ' + name)
+  const scoreStart = startOf('ScoreHint')
+  const heroStart = startOf('HeroHint')
+  test('客户端作用域：hasText 只出现在 ScoreHint 内（HeroHint 误用会白屏崩溃）', () => {
+    assert.ok(scoreStart > 0 && heroStart > scoreStart, '函数定位失败')
+    const scoreSlice = src.slice(scoreStart, heroStart)
+    const outside = src.split('\n').map((line, i) => ({ line, no: i + 1 }))
+      .filter(({ line }) => /\bhasText\b/.test(line) && !/^\s*(\/\/|\*)/.test(line))
+      .filter(({ no }) => {
+        const pos = src.split('\n').slice(0, no - 1).join('\n').length
+        return !(pos >= scoreStart && pos < heroStart)
+      })
+    assert.deepEqual(outside.map((o) => o.no), [], 'hasText 出现在 ScoreHint 之外：' + JSON.stringify(outside))
+  })
+}
+
 /* -------------------------------- 汇总 -------------------------------- */
 const total = passed + failed
 console.log(`\n自检：${passed}/${total} 通过${failed > 0 ? `，${failed} 失败` : ''}`)
@@ -919,4 +938,4 @@ if (failed > 0) {
   }
   process.exit(1)
 }
-console.log('全绿。覆盖：打分表 16 项 · TASK.md 解析/回写 14 项 · 证据判定 16 项 · 覆盖与防伪造 13 项 · 骨架与返工 4 项 · 跨站 8 项 · 候选排序 7 项 · 客户端打分器对拍 2 项')
+console.log('全绿。覆盖：打分表 16 项 · TASK.md 解析/回写 14 项 · 证据判定 16 项 · 覆盖与防伪造 13 项 · 骨架与返工 4 项 · 跨站 8 项 · 候选排序 7 项 · 客户端打分器对拍 2 项 · 作用域护栏 1 项')

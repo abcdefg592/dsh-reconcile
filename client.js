@@ -793,7 +793,8 @@ function formatScore(result) {
       }, [draft, inputActions, sessionId])
 
       if (!score) {
-        return hasText
+        // 紧凑版没有「有文字」这个中间变量（那是输入框下方那个组件的），这里直接从 draft 现算
+        return String(draft ?? '').trim() !== ''
           ? h('span', { style: { color: T.muted, fontSize: 11 }, 'data-dsh-plugin': 'dsh-reconcile' }, `${t('scoreLabel')} …`)
           : null
       }
