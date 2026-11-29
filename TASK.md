@@ -1,7 +1,7 @@
 ---
 task: code-audit
 created: 2026-11-29T13:27:06.569Z
-status: open
+status: closed
 ambiguity: 15
 session: session-c68ebb69-1a38-4a93-afd6-9d26a2664885
 ---
@@ -15,7 +15,7 @@ session: session-c68ebb69-1a38-4a93-afd6-9d26a2664885
 - 不引入第三方依赖
 
 ## 验收项
-- [ ] A1 离线自检全绿（含本轮新增用例） | 证据: command `node test/selfcheck.mjs`
-- [ ] A2 客户端冒烟全过 | 证据: command `node test/client-smoke.mjs`
-- [ ] A3 审计脚本全过：对账回写不丢清单属主、LRU 不误驱逐活跃会话、工具描述与规则一致、提问被取消不崩 | 证据: command `node test/audit.mjs`
-- [ ] A4 乱码信号与维度提问验收不回归 | 证据: command `node test/acceptance-intake.mjs`
+- [x] A1 离线自检全绿（含本轮新增用例） | 证据: command `node test/selfcheck.mjs`
+- [x] A2 客户端冒烟全过 | 证据: command `node test/client-smoke.mjs`
+- [x] A3 审计脚本全过：对账回写不丢清单属主、LRU 不误驱逐活跃会话、工具描述与规则一致、提问被取消不崩 | 证据: command `node test/audit.mjs`
+- [x] A4 乱码信号与维度提问验收不回归 | 证据: command `node test/acceptance-intake.mjs`
