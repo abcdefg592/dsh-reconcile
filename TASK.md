@@ -1,22 +1,21 @@
 ---
-task: intake-and-gibberish
-created: 2026-11-29T01:26:41.589Z
-status: closed
-ambiguity: 22
+task: code-audit
+created: 2026-11-29T13:27:06.569Z
+status: open
+ambiguity: 15
+session: session-c68ebb69-1a38-4a93-afd6-9d26a2664885
 ---
 
 # 目标
-给含糊度打分加「疑似乱码/无实际意图」信号（不改打断行为），并把 probe_intent 的提问从「只问目标」升级为按任务类型问关键维度（风格/时长/用途等），问完把用户提示词补全成可执行的一段话。
+对 dsh-reconcile 做一轮代码审计：找出真 bug（不是风格问题）并修掉，补齐缺失的防护，保证现有测试全绿，并把新发现的规则写进测试。
 
 ## 关键约束
-- 打分表改动必须同步客户端内联版（否则对拍测试红）
-- 不误伤正常英文请求：有常见英文词、有中文都不判乱码
-- 问问题最多 3 个（target + 2 个任务维度），不做长问卷
-- 问完必须产出可直接执行的补全提示词，而不只是收集答案
+- 不改工具名、路由路径、面板交互
+- 所有改动必须有可执行证据（测试或断言）
+- 不引入第三方依赖
 
 ## 验收项
-- [x] A1 所有改动的源文件通过语法检查（退出码 0） | 证据: command `node --check src/ambiguity.js; if ($LASTEXITCODE -ne 0) { exit 1 }; node --check src/probe.js; if ($LASTEXITCODE -ne 0) { exit 1 }; node --check index.js; if ($LASTEXITCODE -ne 0) { exit 1 }; node --check client.js`
-- [x] A2 离线自检全绿，包含乱码信号与任务维度提问的新用例（退出码 0） | 证据: command `node test/selfcheck.mjs`
-- [x] A3 客户端冒烟 10/10 不回归（退出码 0） | 证据: command `node test/client-smoke.mjs`
-- [x] A4 乱码命中新信号且不误伤英文/中文请求 | 证据: command `node test/acceptance-intake.mjs --scoring`
-- [x] A5 按任务类型识别维度、生成问题、问完能拼出补全提示词 | 证据: command `node test/acceptance-intake.mjs --intake`
+- [ ] A1 离线自检全绿（含本轮新增用例） | 证据: command `node test/selfcheck.mjs`
+- [ ] A2 客户端冒烟全过 | 证据: command `node test/client-smoke.mjs`
+- [ ] A3 审计脚本全过：对账回写不丢清单属主、LRU 不误驱逐活跃会话、工具描述与规则一致、提问被取消不崩 | 证据: command `node test/audit.mjs`
+- [ ] A4 乱码信号与维度提问验收不回归 | 证据: command `node test/acceptance-intake.mjs`

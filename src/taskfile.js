@@ -272,6 +272,27 @@ export function skeleton({ slug, created, ambiguity = 0, goal = '', constraints 
 }
 
 /**
+ * open 前的覆盖保护：工作区里已经有一份**别的任务**或**别的会话**的清单时，
+ * 默认不许静默覆盖（那会把另一个对话的证据毁掉）。
+ * @param {{slug?: string|null, session?: string|null}|null} existing 现有清单的归属
+ * @param {{slug?: string|null, session?: string|null, force?: boolean}} next 本次要写的清单
+ * @returns {null | {reason: string, existingSlug: string|null, existingSession: string|null}}
+ */
+export function openConflict(existing, next) {
+  if (!existing || next?.force) return null
+  const existingSlug = existing.slug ?? null
+  const existingSession = existing.session ?? null
+  const nextSession = next?.session ?? null
+  const otherTask = existingSlug !== null && existingSlug !== next?.slug
+  const otherSession = existingSession !== null && nextSession !== null && existingSession !== nextSession
+  if (!otherTask && !otherSession) return null
+  const reason = otherSession && !otherTask
+    ? `这份清单属于另一个会话（session: ${existingSession}），不能在这里静默覆盖。`
+    : `工作区里已有一份不同的任务清单（${existingSlug ?? '未命名'}），不能静默覆盖。`
+  return { reason, existingSlug, existingSession }
+}
+
+/**
  * 把判定结果回写进 TASK.md 的勾选标记与前置区 status，**其余字节原样保留**。
  * 用户手改的其它内容不会被吃掉。
  */

@@ -1,0 +1,106 @@
+/**
+ * 审计测试：把这一轮代码审计里发现的「容易回归的点」固定成断言。
+ *
+ * 覆盖四件事：
+ *  1. reconcile open 的覆盖保护（别把另一个对话/另一个任务的清单静默毁掉）
+ *  2. 对账回写（applyVerdicts）不能丢清单属主 `session:`，否则收尾行归属会飘
+ *  3. 提问被取消时 probe_intent 不能抛异常（要返回可执行的降级结果）
+ *  4. 会话状态表是 LRU，不是无序 FIFO（长跑里不能把正在用的会话挤掉）
+ */
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import path from 'node:path'
+
+import { skeleton, parseTask, applyVerdicts, openConflict } from '../src/taskfile.js'
+
+const here = path.dirname(fileURLToPath(import.meta.url))
+const indexSource = readFileSync(path.join(here, '..', 'index.js'), 'utf8')
+
+let passed = 0
+const failures = []
+function check(name, fn) {
+  try {
+    fn()
+    passed++
+    console.log(`  ✓ ${name}`)
+  } catch (error) {
+    failures.push(`${name}: ${error?.message ?? error}`)
+    console.error(`  ✗ ${name}: ${error?.message ?? error}`)
+  }
+}
+
+/* ------------------------- 1. open 覆盖保护 ------------------------- */
+console.log('open 覆盖保护：')
+check('没有现存清单 → 允许写', () => {
+  assert.equal(openConflict(null, { slug: 'a', session: 's1' }), null)
+})
+check('同一任务同一会话 → 允许写', () => {
+  assert.equal(openConflict({ slug: 'a', session: 's1' }, { slug: 'a', session: 's1' }), null)
+})
+check('别的任务 → 拒绝', () => {
+  const conflict = openConflict({ slug: 'other', session: null }, { slug: 'mine', session: 's1' })
+  assert.ok(conflict, '应当拒绝')
+  assert.match(conflict.reason, /不同的任务清单/)
+})
+check('别的会话 → 拒绝并点名会话', () => {
+  const conflict = openConflict({ slug: 'mine', session: 's-other' }, { slug: 'mine', session: 's1' })
+  assert.ok(conflict, '应当拒绝')
+  assert.match(conflict.reason, /另一个会话/)
+  assert.equal(conflict.existingSession, 's-other')
+})
+check('带 force:true → 允许覆盖', () => {
+  assert.equal(openConflict({ slug: 'other', session: 's-other' }, { slug: 'mine', session: 's1', force: true }), null)
+})
+check('老清单没有 session 字段 → 按任务名判断，不误报会话冲突', () => {
+  assert.equal(openConflict({ slug: 'mine', session: null }, { slug: 'mine', session: 's1' }), null)
+})
+
+/* --------------------- 2. 对账回写保留清单属主 --------------------- */
+console.log('对账回写：')
+check('skeleton 写入 session，parseTask 能读回', () => {
+  const md = skeleton({ slug: 't', created: '2026-11-29T00:00:00Z', session: 'session-abc' })
+  const parsed = parseTask(md)
+  assert.equal(parsed.frontmatter.session, 'session-abc')
+})
+check('applyVerdicts 勾选+改 status 后，session 行仍在', () => {
+  const md = skeleton({
+    slug: 't',
+    created: '2026-11-29T00:00:00Z',
+    session: 'session-abc',
+    items: [{ id: 'A1', text: '可判定的句子', evidence: 'command `echo ok`' }],
+  })
+  const applied = applyVerdicts(md, { A1: { verdict: 'pass' } }, { status: 'closed' })
+  assert.equal(applied.changed, true, '回写应该发生了变化')
+  const parsed = parseTask(applied.markdown)
+  assert.equal(parsed.frontmatter.session, 'session-abc', 'session 行被丢了 → 归属会飘')
+  assert.equal(parsed.frontmatter.status, 'closed')
+  assert.match(applied.markdown, /- \[x\] A1/u)
+})
+
+/* ---------------------- 3/4. index.js 结构护栏 ---------------------- */
+console.log('结构护栏：')
+check('probe_intent 提问被取消时返回降级结果而不是抛异常', () => {
+  assert.match(indexSource, /code: 'ASK_CANCELLED'/, '缺少 ASK_CANCELLED 降级分支')
+  assert.match(indexSource, /probe ask cancelled/, '缺少取消日志')
+})
+check('会话状态表是 LRU（访问刷新顺序）', () => {
+  assert.match(indexSource, /LRU：访问即刷新顺序/, '缺少 LRU 注释/实现')
+  assert.match(indexSource, /state\.delete\(key\)\s*\n\s*state\.set\(key, entry\)/, '缺少 LRU 重排实现')
+})
+check('open 有覆盖保护且工具描述是条件式的', () => {
+  assert.match(indexSource, /openConflict\(/, 'open 没有调用覆盖保护')
+  assert.match(indexSource, /当工作区存在 TASK\.md 时，收工前必须调用 action=check/, '工具描述仍是无条件要求')
+})
+check('present 不再被写操作 gate 拦截（它不是文件写）', () => {
+  const block = /const WRITE_TOOLS = new Set\(\[([\s\S]*?)\]\)/u.exec(indexSource)
+  assert.ok(block, '找不到 WRITE_TOOLS')
+  assert.ok(!/'present'/.test(block[1]), "WRITE_TOOLS 里不该有 'present'")
+})
+
+if (failures.length > 0) {
+  console.error(`\n失败 ${failures.length} 项`)
+  process.exitCode = 1
+} else {
+  console.log(`\n审计：${passed} 项全部通过`)
+}

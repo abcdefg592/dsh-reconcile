@@ -142,7 +142,8 @@ TASK.evidence.json
 
 ```sh
 node test/selfcheck.mjs          # 90 项：打分表 / TASK.md / 三种证据判定 / 覆盖与防伪造 / 跨站 / 候选 / 对拍 / 护栏 / 任务维度提问
-node test/acceptance-intake.mjs  # 乱码信号 + 维度提问的独立验收（TASK.md 用它当 command 证据）
+node test/acceptance-intake.mjs  # 乱码信号 + 维度提问的独立验收
+node test/audit.mjs              # 审计护栏：open 覆盖保护 / 回写不丢属主 / 提问取消不崩 / LRU
 node test/client-smoke.mjs # 客户端冒烟：桩 React 里真渲染三个组件（抓「组件体引用未定义变量」这类运行时崩溃）
 ```
 

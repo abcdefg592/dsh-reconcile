@@ -15,7 +15,7 @@ import { randomUUID, createHash } from 'node:crypto'
 
 import { scoreRequest, formatScore, textSimilarity } from './src/ambiguity.js'
 import {
-  TASK_FILE, EVIDENCE_FILE, VERDICTS, parseTask, skeleton, needsSkeleton, hasRealItems,
+  TASK_FILE, EVIDENCE_FILE, VERDICTS, parseTask, skeleton, needsSkeleton, hasRealItems, openConflict,
 } from './src/taskfile.js'
 import {
   reconcile, readTask, readEvidence, writeSkeleton, setManual, currentVerdict,
@@ -48,8 +48,9 @@ const DEFAULT_CONFIG = {
   routesEnabled: true,
 }
 
+// 只拦真正会写文件/工作区的工具；present 只是把已有文件挂到答复里，不该被 gate 挡住。
 const WRITE_TOOLS = new Set([
-  'write', 'edit', 'apply_patch', 'str_replace_editor', 'notebook_edit', 'present',
+  'write', 'edit', 'apply_patch', 'str_replace_editor', 'notebook_edit',
 ])
 
 export function apply(ctx, rawConfig = {}) {
@@ -88,6 +89,10 @@ export function apply(ctx, rawConfig = {}) {
         if (oldest !== undefined) state.delete(oldest)
       }
       entry = { sessionId: key }
+      state.set(key, entry)
+    } else {
+      // LRU：访问即刷新顺序，避免长跑里把正在用的会话挤出去（原来是无序 FIFO）
+      state.delete(key)
       state.set(key, entry)
     }
     return entry
@@ -241,7 +246,7 @@ export function apply(ctx, rawConfig = {}) {
       + '返回「对账：x/y 通过，未达标 N 项」；模型的自述不能替代它。action=open 生成/覆盖 TASK.md 清单骨架；'
       + 'action=status 读当前清单与上次判定。'
       + '「证据: manual」的项只能由**用户**在会话面板上点「我确认通过」，模型没有给它点通过的通道。'
-      + '收工前必须调用 action=check，不得自行宣称通过。',
+      + '当工作区存在 TASK.md 时，收工前必须调用 action=check，不得自行宣称通过（纯问答/咨询不需要）。',
     parameters: {
       type: 'object',
       properties: {
@@ -270,6 +275,7 @@ export function apply(ctx, rawConfig = {}) {
           },
         },
         ambiguity: { type: 'number', description: 'open 时：当前含糊度（0-100），会写进前置区' },
+        force: { type: 'boolean', description: 'open 时：工作区已有别的任务/别的会话的清单时，传 true 才允许覆盖' },
       },
       required: ['action'],
     },
@@ -290,8 +296,28 @@ export function apply(ctx, rawConfig = {}) {
         return textResult([current])
       }
       if (action === 'open') {
-        stateOf(agent.session?.id).mine = true
         const io = ioFor(agent)
+        const wantedSlug = String(args?.task ?? 'task').replace(/[^\w.-]+/gu, '-').slice(0, 60) || 'task'
+        const wantedSession = agent.session?.id ? String(agent.session.id) : null
+        // 覆盖保护：别把另一个对话/另一个任务的清单静默毁掉
+        const existingRead = await readTask(io).catch(() => null)
+        const conflict = openConflict(
+          existingRead
+            ? { slug: existingRead.parsed?.frontmatter?.task ?? null, session: existingRead.parsed?.frontmatter?.session ?? null }
+            : null,
+          { slug: wantedSlug, session: wantedSession, force: args?.force === true },
+        )
+        if (conflict) {
+          log('warn', 'open refused', { ...conflict })
+          return textResult([{
+            ok: false,
+            code: 'TASK_EXISTS',
+            existingSlug: conflict.existingSlug,
+            existingSession: conflict.existingSession,
+            message: `${conflict.reason} 确认要覆盖就再调一次 action=open 并带 force:true。`,
+          }])
+        }
+        stateOf(agent.session?.id).mine = true
         const items = Array.isArray(args?.items) ? args.items : []
         const normalized = items
           .filter((it) => it && typeof it.text === 'string' && typeof it.evidence === 'string')
@@ -424,7 +450,18 @@ export function apply(ctx, rawConfig = {}) {
         ...intakeQuestions.map((q) => ({ id: q.id, header: q.header, question: q.question, options: q.options, multiSelect: false })),
       ].slice(0, 3)
       log('info', 'probe ask', { kind: intake.kind, questionCount: asked.length })
-      const answer = await questions.ask({ questions: asked, agent, signal: exec.signal })
+      let answer
+      try {
+        answer = await questions.ask({ questions: asked, agent, signal: exec.signal })
+      } catch (error) {
+        log('warn', 'probe ask cancelled', { error: String(error?.message ?? error) })
+        return textResult([{
+          ok: false,
+          code: 'ASK_CANCELLED',
+          message: '提问被取消或失败：不要当成用户同意。按最保守的假设做，并在答复里写「我按 X 理解做的」。',
+          candidates: candidates.map((c) => ({ path: c.path, evidence: c.evidence })),
+        }])
+      }
       // 模型按要求先问了 → 释放写操作 gate（下一轮用户输入会重新评估）
       entry.gateReleased = true
       log('info', 'probe asked, gate released', { candidates: candidates.length })
