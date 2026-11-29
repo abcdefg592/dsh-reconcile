@@ -2,3 +2,4 @@
 .out/
 *.log
 .npmrc
+TASK.evidence.json
