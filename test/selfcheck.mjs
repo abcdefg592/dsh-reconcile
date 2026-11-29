@@ -987,9 +987,10 @@ x
 /* --------------------- 11. 提示词条件式规则 --------------------- */
 {
   const source = readFileSync(new URL('../index.js', import.meta.url), 'utf8')
-  test('提示词：未达标行只在有 TASK.md 时才要求（纯问答不该被污染）', () => {
+  test('提示词：不要求模型写未达标行（由插件渲染，避免重复）', () => {
     assert.match(source, /只有当当前工作区存在 TASK\.md/, '缺少「有清单才 check」的条件')
-    assert.match(source, /纯问答、咨询、讨论类轮次\*\*不要写这一行\*\*/, '缺少「纯问答不写」的约束')
+    assert.match(source, /不要自己写「未达标/, '模型仍被要求自己写未达标行')
+    assert.match(source, /由插件在答复之外的收尾行渲染/, '没有说明这行由插件渲染')
   })
 }
 
