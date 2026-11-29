@@ -712,26 +712,45 @@ export function apply(ctx, rawConfig = {}) {
     }],
   ]
 
-  const connection = ctx.get('connection')
-  if (config.routesEnabled !== false && connection?.fetch?.register) {
-    for (const [routePath, methods, handler] of routes) {
-      connection.fetch.register({
-        path: routePath,
-        methods,
-        requestBody: 'buffered',
-        fetch: async (request) => {
-          const blocked = admit(request)
-          if (blocked) return blocked
-          try {
-            return await handler(request)
-          } catch (error) {
-            return json({ ok: false, error: String(error?.message ?? error) }, 500)
-          }
-        },
-      })
+  /**
+   * 路由挂载。必须用 ctx.inject(['connection']) 等它就绪：
+   * 插件之间是并行激活的，apply() 执行时 connection 可能还没起来；
+   * 直接 ctx.get('connection') 拿不到就静默跳过，表现为面板按钮全部 404。
+   */
+  const mountRoutes = (hostCtx) => {
+    const connection = hostCtx?.connection ?? hostCtx?.get?.('connection')
+    if (!connection?.fetch?.register) {
+      hostCtx?.logger?.warn?.('dsh-reconcile: connection.fetch 不可用，面板按钮会退化成只读（工具与收尾对账不受影响）')
+      return false
     }
-  } else {
-    ctx.logger?.warn?.('dsh-reconcile: 没有 connection.fetch 服务，面板按钮会退化成只读（工具与收尾对账不受影响）')
+    for (const [routePath, methods, handler] of routes) {
+      hostCtx.effect?.(() => {
+        const dispose = connection.fetch.register({
+          path: routePath,
+          methods,
+          requestBody: 'buffered',
+          fetch: async (request) => {
+            const blocked = admit(request)
+            if (blocked) return blocked
+            try {
+              return await handler(request)
+            } catch (error) {
+              return json({ ok: false, error: String(error?.message ?? error) }, 500)
+            }
+          },
+        })
+        return () => { void dispose?.() }
+      }, 'dsh-reconcile: route ' + routePath)
+    }
+    return true
+  }
+
+  if (config.routesEnabled !== false) {
+    if (typeof ctx.inject === 'function') {
+      ctx.inject(['connection'], (child) => { mountRoutes(child) })
+    } else {
+      mountRoutes(ctx)
+    }
   }
 
   return () => {
