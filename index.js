@@ -108,8 +108,13 @@ export function apply(ctx, rawConfig = {}) {
     const io = ioFor(agent)
     const checkedEntry = stateOf(agent?.session?.id)
     checkedEntry.touched = true
-    // 只有真正对过账的会话才拥有这份清单的收尾行
-    checkedEntry.mine = true
+    // 只有真正对过账的会话才拥有这份清单的收尾行；但如果清单已经记了属主会话（前置区 session:），
+    // 别的会话即使对了一次账也不接管显示权 —— 否则同工作区两个会话会互相看到对方的任务。
+    let ownerSession = null
+    try {
+      ownerSession = (await readTask(io))?.parsed?.frontmatter?.session ?? null
+    } catch { /* 读不到就按无属主处理 */ }
+    if (!ownerSession || String(ownerSession) === String(agent?.session?.id)) checkedEntry.mine = true
     if (skipCommands) io.skipCommands = true
     const result = await reconcile(io)
     const entry = stateOf(agent?.session?.id)
