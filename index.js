@@ -113,6 +113,8 @@ export function apply(ctx, rawConfig = {}) {
     const io = ioFor(agent)
     const checkedEntry = stateOf(agent?.session?.id)
     checkedEntry.touched = true
+    // 刚对过账 → 本轮的「写过东西」标记可以清了
+    checkedEntry.dirty = false
     // 只有真正对过账的会话才拥有这份清单的收尾行；但如果清单已经记了属主会话（前置区 session:），
     // 别的会话即使对了一次账也不接管显示权 —— 否则同工作区两个会话会互相看到对方的任务。
     let ownerSession = null
@@ -450,6 +452,16 @@ export function apply(ctx, rawConfig = {}) {
         ...intakeQuestions.map((q) => ({ id: q.id, header: q.header, question: q.question, options: q.options, multiSelect: false })),
       ].slice(0, 3)
       log('info', 'probe ask', { kind: intake.kind, questionCount: asked.length })
+      // 反骚扰：同一组问题（同一任务类型 + 同一句话）15 分钟内不重复弹窗。
+      // 插件最常见的死法就是「每轮都问一遍」——问过就直接复用上次答案。
+      const askKey = `${intake.kind}|${asked.map((q) => q.id).join(',')}|${request.trim()}`
+      const ASK_COOLDOWN_MS = 15 * 60 * 1000
+      if (entry.lastAsk?.key === askKey && Number.isFinite(entry.lastAsk.at)
+        && Date.now() - entry.lastAsk.at < ASK_COOLDOWN_MS && entry.lastAsk.result) {
+        log('info', 'probe ask deduped', { kind: intake.kind, minutesAgo: Math.round((Date.now() - entry.lastAsk.at) / 60000) })
+        return textResult([{ ...entry.lastAsk.result, deduped: true,
+          message: '这组问题刚问过（答案见 answers / completedPrompt），直接按上次答案执行，不要重复问用户。' }])
+      }
       let answer
       try {
         answer = await questions.ask({ questions: asked, agent, signal: exec.signal })
@@ -477,7 +489,7 @@ export function apply(ctx, rawConfig = {}) {
         .filter((a) => a.answer !== '')
       const completedPrompt = composePrompt(request, dimensionAnswers, picked ? [picked] : [])
       log('info', 'probe ask done', { kind: intake.kind, dims: dimensionAnswers.length, picked: picked?.path ?? null })
-      return textResult([{
+      const askResult = {
         ok: true,
         answered: chosen !== '' || dimensionAnswers.length > 0,
         selected: chosen,
@@ -491,7 +503,10 @@ export function apply(ctx, rawConfig = {}) {
           : picked
             ? `用户指向 ${picked.path}（证据：${picked.evidence.join('；')}）。接下来只对这个目标动手。`
             : `用户回答了「${chosen}」，与候选不完全一致，按用户原话执行。`,
-      }])
+      }
+      // 记住这组问答：同一句话 + 同一组问题在冷却期内不再重复弹窗
+      entry.lastAsk = { key: askKey, at: Date.now(), result: askResult }
+      return textResult([askResult])
     },
   })
 
@@ -588,10 +603,15 @@ export function apply(ctx, rawConfig = {}) {
           log('info', 'scored', { raw: score.raw, band: score.band, chars: score.chars, write: score.write })
           entry.recentTexts = [...recent.slice(-3), text]
           // 降噪：只有过提示线时才把分值写进会话日志；同一分数不重复灌。
+          // 另外：档位没变、分值也只差几分时不重复灌（否则连说三句「改一下」就三条日志）。
           const logMode = config.scoreLogMode ?? 'threshold'
           const worthLogging = logMode === 'always' || score.band !== 'none'
-          if (worthLogging && entry.lastLoggedLine !== entry.score.line) {
+          const sameBand = entry.lastLoggedBand === score.band
+          const nearSameRaw = Number.isFinite(entry.lastLoggedRaw) && Math.abs(entry.lastLoggedRaw - score.raw) <= 5
+          if (worthLogging && entry.lastLoggedLine !== entry.score.line && !(sameBand && nearSameRaw)) {
             entry.lastLoggedLine = entry.score.line
+            entry.lastLoggedBand = score.band
+            entry.lastLoggedRaw = score.raw
             injectNote(agent, entry.score.line)
           }
 
@@ -658,6 +678,26 @@ export function apply(ctx, rawConfig = {}) {
   }
 
   /* ------------------------------------------------------------------ */
+  /* 反骚扰：只在「这一轮真的写了东西」时才重跑对账                        */
+  /* ------------------------------------------------------------------ */
+
+  // 每轮都跑一遍就是插件最常见的死法：命令证据（pnpm test 之类）会被无限重复执行。
+  // 用 tools/result 记住本会话这一轮有没有写工具落地；没写就不必重新对账。
+  try {
+    ctx.on('tools/result', (exec) => {
+      try {
+        const toolName = String(exec?.name ?? '')
+        if (!WRITE_TOOLS.has(toolName)) return
+        const sessionId = exec?.agent?.session?.id
+        if (!sessionId) return
+        stateOf(sessionId).dirty = true
+      } catch { /* 记脏失败不影响主流程 */ }
+    })
+  } catch (error) {
+    ctx.logger?.warn?.(`dsh-reconcile: tools/result 订阅失败：${error?.message ?? error}`)
+  }
+
+  /* ------------------------------------------------------------------ */
   /* 收尾：turn 结束时自动跑一次对账，保证状态新鲜                         */
   /* ------------------------------------------------------------------ */
 
@@ -670,6 +710,11 @@ export function apply(ctx, rawConfig = {}) {
         // 模型这一轮自己刚对过账（3s 内），别再跑一遍命令
         if (entry.lastCheckAt && Date.now() - entry.lastCheckAt < 3000) {
           log('info', 'auto-check skipped', { reason: 'model already checked this turn' })
+          return
+        }
+        // 这一轮没有任何写工具落地、而且本会话已经对过账 → 结论不可能变，别再跑命令。
+        if (!entry.dirty && entry.verdict) {
+          log('info', 'auto-check skipped', { reason: 'no workspace writes this turn' })
           return
         }
         const io = ioFor(agent)

@@ -98,6 +98,23 @@ check('present 不再被写操作 gate 拦截（它不是文件写）', () => {
   assert.ok(!/'present'/.test(block[1]), "WRITE_TOOLS 里不该有 'present'")
 })
 
+/* -------------------------- 反骚扰护栏 -------------------------- */
+console.log('反骚扰：')
+check('自动对账在「本轮没写东西且已对过账」时跳过', () => {
+  assert.match(indexSource, /no workspace writes this turn/, '缺少跳过分支')
+  assert.match(indexSource, /dirty = false/, '对账后没有清 dirty 标记')
+})
+check('tools/result 订阅存在（用于记脏）', () => {
+  assert.match(indexSource, /ctx\.on\('tools\/result'/, '没有订阅 tools/result')
+})
+check('同一组问题 15 分钟内不重复追问', () => {
+  assert.match(indexSource, /ASK_COOLDOWN_MS/, '缺少提问冷却')
+  assert.match(indexSource, /probe ask deduped/, '缺少去重日志')
+})
+check('分数档位与分值都没实质变化时不重复写日志', () => {
+  assert.match(indexSource, /sameBand && nearSameRaw/, '缺少分数日志去重')
+})
+
 if (failures.length > 0) {
   console.error(`\n失败 ${failures.length} 项`)
   process.exitCode = 1
