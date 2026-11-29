@@ -1,6 +1,6 @@
 {
   "name": "dsh-reconcile",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "type": "module",
   "description": "交账 — fact-first clarification, heuristic ambiguity scoring, and an evidence-backed end-of-task reconciliation ledger",
   "license": "MIT",
@@ -49,6 +49,7 @@
   ],
   "scripts": {
     "selfcheck": "node test/selfcheck.mjs",
+    "smoke": "node test/client-smoke.mjs",
     "test": "node test/selfcheck.mjs"
   },
   "dsh": {

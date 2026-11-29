@@ -1,0 +1,114 @@
+{
+  "version": 1,
+  "writer": "dsh-reconcile/1.0.0",
+  "task": "plugin-hardening",
+  "cwd": "C:\\Users\\Administrator\\Desktop\\dsh\\dsh-reconcile",
+  "checkedAt": "2026-11-29T01:17:30.973Z",
+  "planDigest": "851d9863bf172e3cef92c9d6cf58bac62e621481dc7239e678f93043f9d7a0a1",
+  "items": {
+    "A1": {
+      "digest": "36491c0f1331885e7f844aecc4d41898acdc0e5ab5afe7ab96a26b990a987dbb",
+      "verdict": "pass",
+      "evidence": {
+        "kind": "command",
+        "command": "node --check index.js; if ($LASTEXITCODE -ne 0) { exit 1 }; node --check client.js",
+        "cwd": "C:\\Users\\Administrator\\Desktop\\dsh\\dsh-reconcile",
+        "exitCode": 0,
+        "durationMs": 1243,
+        "tail": ""
+      },
+      "checkedAt": "2026-11-29T01:17:30.973Z"
+    },
+    "A2": {
+      "digest": "b3f6277a1f7c835354584728438ef526c333672819de5cdc8879ce4141f4a4d6",
+      "verdict": "pass",
+      "evidence": {
+        "kind": "command",
+        "command": "node test/selfcheck.mjs",
+        "cwd": "C:\\Users\\Administrator\\Desktop\\dsh\\dsh-reconcile",
+        "exitCode": 0,
+        "durationMs": 1260,
+        "tail": "\n自检：82/82 通过\n全绿。覆盖：打分表 16 项 · TASK.md 解析/回写 14 项 · 证据判定 16 项 · 覆盖与防伪造 13 项 · 骨架与返工 4 项 · 跨站 8 项 · 候选排序 7 项 · 客户端打分器对拍 2 项 · 作用域护栏 1 项"
+      },
+      "checkedAt": "2026-11-29T01:17:30.973Z"
+    },
+    "A3": {
+      "digest": "190e20b9b617fb076c06e6c311b27f0877f31fd420a8131d2551b2301d6ac509",
+      "verdict": "pass",
+      "evidence": {
+        "kind": "command",
+        "command": "node test/client-smoke.mjs",
+        "cwd": "C:\\Users\\Administrator\\Desktop\\dsh\\dsh-reconcile",
+        "exitCode": 0,
+        "durationMs": 1209,
+        "tail": "客户端冒烟：10/10 场景渲染通过（槽位 3 个，无异常）"
+      },
+      "checkedAt": "2026-11-29T01:17:30.973Z"
+    },
+    "A4": {
+      "digest": "a31f93f2f58f2f6780412ed2c359a66067d1627314164290288335c3c5ae784e",
+      "verdict": "pass",
+      "evidence": {
+        "kind": "file",
+        "path": "cordis.patch.yml",
+        "exists": true,
+        "bytes": 458,
+        "line": 2,
+        "detail": "含「id: dsh-reconcile」 且 含「insert:」",
+        "assertions": [
+          {
+            "op": "contains",
+            "value": "id: dsh-reconcile",
+            "ok": true,
+            "line": 2
+          },
+          {
+            "op": "contains",
+            "value": "insert:",
+            "ok": true,
+            "line": 1
+          }
+        ]
+      },
+      "checkedAt": "2026-11-29T01:17:30.973Z"
+    },
+    "A5": {
+      "digest": "70775b47e6c56c29ded688226b6d86c6742e4a155938721a320bfe9d8975ac89",
+      "verdict": "pass",
+      "evidence": {
+        "kind": "file",
+        "path": "index.js",
+        "exists": true,
+        "bytes": 33677,
+        "line": 808,
+        "detail": "含「routes mounted」 且 含「log('error', 'reconcile failed」",
+        "assertions": [
+          {
+            "op": "contains",
+            "value": "routes mounted",
+            "ok": true,
+            "line": 808
+          },
+          {
+            "op": "contains",
+            "value": "log('error', 'reconcile failed",
+            "ok": true,
+            "line": 324
+          }
+        ]
+      },
+      "checkedAt": "2026-11-29T01:17:30.973Z"
+    }
+  },
+  "manualDecisionsFromUi": {},
+  "summary": {
+    "total": 5,
+    "pass": 5,
+    "fail": 0,
+    "unverified": 0,
+    "unmet": 0,
+    "manual": 0,
+    "manualShare": 0
+  },
+  "headline": "未达标：0 项"
+}

@@ -10,6 +10,7 @@
  */
 import path from 'node:path'
 import { readFile, writeFile, stat, readdir } from 'node:fs/promises'
+import { readFileSync } from 'node:fs'
 import { randomUUID, createHash } from 'node:crypto'
 
 import { scoreRequest, formatScore, textSimilarity } from './src/ambiguity.js'
@@ -50,12 +51,43 @@ const WRITE_TOOLS = new Set([
 
 export function apply(ctx, rawConfig = {}) {
   const config = { ...DEFAULT_CONFIG, ...(rawConfig && typeof rawConfig === 'object' ? rawConfig : {}) }
+
+  /** 插件版本（读 package.json，避免和发布版本漂移）；读不到就 unknown。 */
+  const PLUGIN_VERSION = (() => {
+    try {
+      return JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version ?? 'unknown'
+    } catch {
+      return 'unknown'
+    }
+  })()
+
+  /** 统一日志：字段序列化失败、logger 抛错都不影响主流程。 */
+  const log = (level, message, fields) => {
+    let line = message
+    if (fields !== undefined) {
+      try { line = `${message} ${JSON.stringify(fields)}` } catch { line = `${message} [fields 无法序列化]` }
+    }
+    const logger = ctx.logger
+    const sink = logger?.[level] ?? logger?.info ?? logger?.warn
+    if (typeof sink !== 'function') return
+    try { sink.call(logger, `dsh-reconcile: ${line}`) } catch { /* 日志失败绝不影响主流程 */ }
+  }
   /** sessionId -> { cwd, score, probe, verdict, headline, checkedAt, evidenceDigest, tampered } */
   const state = new Map()
+  /** 内存镜像上限：宿主长跑时 session 会一直增，超出就丢最老的（重算即可，不丢真数据）。 */
+  const MAX_TRACKED_SESSIONS = 200
   const stateOf = (sessionId) => {
     const key = String(sessionId ?? '')
-    if (!state.has(key)) state.set(key, { sessionId: key })
-    return state.get(key)
+    let entry = state.get(key)
+    if (!entry) {
+      if (state.size >= MAX_TRACKED_SESSIONS) {
+        const oldest = state.keys().next().value
+        if (oldest !== undefined) state.delete(oldest)
+      }
+      entry = { sessionId: key }
+      state.set(key, entry)
+    }
+    return entry
   }
 
   /* ------------------------------------------------------------------ */
@@ -230,6 +262,9 @@ export function apply(ctx, rawConfig = {}) {
       const agent = exec.agent
       if (!agent) throw new Error('reconcile 需要在一个会话里调用')
       const action = String(args?.action ?? 'status')
+      const startedAt = Date.now()
+      log('info', 'reconcile start', { action })
+      try {
       if (action === 'status') {
         const current = await uiState(agent)
         return textResult([current])
@@ -268,6 +303,12 @@ export function apply(ctx, rawConfig = {}) {
       }
       // check
       const result = await runCheck(agent)
+      log('info', 'reconcile done', {
+        action, ms: Date.now() - startedAt,
+        ok: Boolean(result?.ok),
+        unmet: result?.summary?.unmet ?? null,
+        total: result?.summary?.total ?? null,
+      })
       if (!result?.ok) {
         return textResult([{ ok: false, code: result?.code, message: result?.message, warnings: result?.warnings ?? [] }])
       }
@@ -278,6 +319,10 @@ export function apply(ctx, rawConfig = {}) {
         report: result.report,
         checkedAt: result.checkedAt,
         evidencePath: rel(cwdOf(agent), result.evidencePath ?? ''),
+      }
+      } catch (error) {
+        log('error', 'reconcile failed', { action, ms: Date.now() - startedAt, error: String(error?.message ?? error) })
+        throw error
       }
     },
   })
@@ -310,8 +355,15 @@ export function apply(ctx, rawConfig = {}) {
         ? args.request
         : (entry.lastUserText ?? '')
       const io = ioFor(agent)
-      const facts = await collectFacts({ ...io, sessionPaths: () => sessionPathCounts(agent) })
+      let facts
+      try {
+        facts = await collectFacts({ ...io, sessionPaths: () => sessionPathCounts(agent) })
+      } catch (error) {
+        log('warn', 'probe facts failed', { error: String(error?.message ?? error) })
+        throw error
+      }
       const candidates = rankCandidates(request, facts)
+      log('info', 'probe', { request: request.slice(0, 60), candidates: candidates.length })
       entry.probe = { request, candidates, at: new Date().toISOString(), facts: summarizeFacts(facts) }
       const action = String(args?.action ?? 'probe')
       if (action === 'probe') {
@@ -347,6 +399,9 @@ export function apply(ctx, rawConfig = {}) {
         agent,
         signal: exec.signal,
       })
+      // 模型按要求先问了 → 释放写操作 gate（下一轮用户输入会重新评估）
+      entry.gateReleased = true
+      log('info', 'probe asked, gate released', { candidates: candidates.length })
       const item = answer?.answers?.find((a) => a.id === 'target')
       const selected = item?.selected ?? []
       const custom = item?.custom
@@ -455,7 +510,10 @@ export function apply(ctx, rawConfig = {}) {
             panelThreshold: config.panelThreshold,
           })
           entry.lastUserText = text
+          // 新的一轮用户输入意味着重新评估：上一轮的 gate 释放作废
+          entry.gateReleased = false
           entry.score = { ...score, text, turn, at: new Date().toISOString(), line: formatScore(score) }
+          log('info', 'scored', { raw: score.raw, band: score.band, chars: score.chars, write: score.write })
           entry.recentTexts = [...recent.slice(-3), text]
           // 降噪：只有过提示线时才把分值写进会话日志；同一分数不重复灌。
           const logMode = config.scoreLogMode ?? 'threshold'
@@ -515,6 +573,7 @@ export function apply(ctx, rawConfig = {}) {
         if (entry.gateReleased) return undefined
         const toolName = String(exec.name ?? '')
         if (!WRITE_TOOLS.has(toolName)) return undefined
+        log('info', 'write gated', { tool: toolName, raw: score.raw })
         return {
           reason: `交账：这条请求含糊度 ${score.raw}（${score.hits.map((h) => `${h.delta > 0 ? '+' : ''}${h.delta} ${h.label}`).join('、')}），先确认意图再动手。用 probe_intent 带候选问，或让用户直接给出目标。`,
         }
@@ -535,10 +594,14 @@ export function apply(ctx, rawConfig = {}) {
       try {
         const entry = stateOf(agent.session?.id)
         // 模型这一轮自己刚对过账（3s 内），别再跑一遍命令
-        if (entry.lastCheckAt && Date.now() - entry.lastCheckAt < 3000) return
+        if (entry.lastCheckAt && Date.now() - entry.lastCheckAt < 3000) {
+          log('info', 'auto-check skipped', { reason: 'model already checked this turn' })
+          return
+        }
         const io = ioFor(agent)
         const read = await readTask(io)
         if (!read) return
+        log('info', 'auto-check start', { skipCommands: config.autoCheckCommands === false })
         await runCheck(agent, { skipCommands: config.autoCheckCommands === false })
       } catch (error) {
         ctx.logger?.warn?.(`dsh-reconcile: 收尾对账失败：${error?.message ?? error}`)
@@ -742,6 +805,7 @@ export function apply(ctx, rawConfig = {}) {
         return () => { void dispose?.() }
       }, 'dsh-reconcile: route ' + routePath)
     }
+    log('info', `routes mounted (${routes.length})`, { paths: routes.map(([p]) => p) })
     return true
   }
 
@@ -753,7 +817,17 @@ export function apply(ctx, rawConfig = {}) {
     }
   }
 
+  log('info', 'ready', {
+    version: PLUGIN_VERSION,
+    hintThreshold: config.hintThreshold,
+    panelThreshold: config.panelThreshold,
+    gateWrites: Boolean(config.gateWrites),
+    autoCheck: config.autoCheck !== false,
+    routes: config.routesEnabled !== false,
+  })
+
   return () => {
+    log('info', 'disposed', { sessions: state.size })
     state.clear()
   }
 }

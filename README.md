@@ -135,11 +135,12 @@ TASK.evidence.json
 ## 自检（离线，不联网、不启宿主）
 
 ```sh
-node test/selfcheck.mjs
+node test/selfcheck.mjs   # 82 项：打分表 / TASK.md / 三种证据判定 / 覆盖与防伪造 / 跨站 / 候选 / 客户端打分器对拍 / 作用域护栏
+node test/client-smoke.mjs # 客户端冒烟：桩 React 里真渲染三个组件（抓「组件体引用未定义变量」这类运行时崩溃）
 ```
 
-当前：**78/78 全绿**。覆盖打分表 16 项、TASK.md 解析/回写 14 项、三种证据判定 16 项、
-evidence 覆盖与防伪造 13 项、骨架与返工 4 项、跨站拒绝 8 项、候选排序 7 项。
+当前：**82/82 全绿**，客户端冒烟 **10/10 场景**通过。覆盖打分表 16 项、TASK.md 解析/回写 14 项、三种证据判定 16 项、
+evidence 覆盖与防伪造 13 项、骨架与返工 4 项、跨站拒绝 8 项、候选排序 7 项、客户端打分器对拍 2 项、作用域护栏 1 项。
 
 没有 `node` 的机器上，可以用 DSH 自带的 Electron 当 node：
 
@@ -147,6 +148,34 @@ evidence 覆盖与防伪造 13 项、骨架与返工 4 项、跨站拒绝 8 项�
 $env:ELECTRON_RUN_AS_NODE='1'
 & "$env:DSH_NODE_EXECUTABLE" test/selfcheck.mjs
 ```
+
+### 写 `command` 证据时注意（Windows）
+
+插件起命令走 `ctx.subprocess`，Windows 上落到 **PowerShell 5.1**：**不支持 `&&`**，写了会直接报
+`ParentContainsErrorRecordException`。要串多条命令用分号，并把退出码显式传出去：
+
+```yaml
+# ✅ PowerShell 5.1 可移植
+- [ ] A1 语法检查通过 | 证据: command `node --check index.js; if ($LASTEXITCODE -ne 0) { exit 1 }; node --check client.js`
+# ❌ 5.1 里 && 不是连接符
+- [ ] A1 语法检查通过 | 证据: command `node --check index.js && node --check client.js`
+```
+
+## 日志
+
+关键路径都有结构化日志（`ctx.logger`，缺省降级到 `warn`，日志失败绝不影响主流程）：
+
+| 时机 | 级别 | 内容 |
+|---|---|---|
+| `apply()` 结束 | info | `ready` —— 版本号、阈值、gateWrites/autoCheck/routes 开关 |
+| 路由挂载成功 | info | `routes mounted (N)` + 路由路径列表 |
+| `connection.fetch` 不可用 | warn | 面板按钮会退化成只读 |
+| 每轮打分 | info | `scored` —— raw / band / 字数 / 是否写操作 |
+| `probe_intent` | info | 候选数量；事实收集失败记 `probe facts failed` |
+| 写操作被 gate 拦下 | info | `write gated` + 工具名 + 分值 |
+| 收尾对账 | info | `auto-check start` / `auto-check skipped`（本轮模型已对过账） |
+| `reconcile` 工具 | info/error | `reconcile start` / `reconcile done`（耗时、未达标数）/ `reconcile failed` |
+| 卸载 | info | `disposed` + 跟踪的会话数 |
 
 ## 实测记录（在真实会话里跑过什么）
 
