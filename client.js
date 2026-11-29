@@ -28,6 +28,7 @@ const SIGNALS = Object.freeze([
   { id: 'topicShift', delta: 8, label: '与近期请求主题重合但目标不同' },
   { id: 'reworkHistory', delta: 15, label: '同类请求曾返工' },
   { id: 'tooShort', delta: 10, label: '请求极短(<12字)' },
+  { id: 'gibberish', delta: 15, label: '疑似乱码/无实际意图' },
   { id: 'namedDeliverable', delta: -10, label: '点名了交付物' },
   { id: 'acceptanceWords', delta: -20, label: '自带验收词' },
   { id: 'readOnly', delta: -15, label: '纯只读查询' },
@@ -46,6 +47,23 @@ const RE_TARGET_PATH = /([A-Za-z0-9_.\-]+[\\/])?[A-Za-z0-9_.\-]+\.(md|markdown|t
 const RE_TARGET_QUOTED = /「[^」]{1,60}」|"[^"\n]{1,60}"|`[^`\n]{1,60}`/u
 const RE_TARGET_CHANGE = /(改成|改为|换成|替换成|变成|写成|输出为|的格式|第\s*[一二三四五六七八九十百\d]+\s*(行|条|段|章|节|个))/u
 const RE_BATCH = /(那批|这批|一批|所有|全部|每个|各个|这些文件|那些文件|都改|全改|批量|遍历|整个目录)/u
+const RE_COMMON_WORD = /(?:^|[^a-z])(the|a|an|is|are|was|be|to|of|and|or|for|in|on|at|by|with|from|into|please|help|fix|add|remove|delete|update|change|make|create|build|test|run|check|find|show|open|close|explain|why|how|what|where|which|who|this|that|these|those|page|file|code|bug|error|feature|window|report|data|list|new|old|not|no|yes|do|does|can|should|need|want|use|using|let|get|set|put|it|its|my|your|our|we|you|i|me|he|she|they|them|when|then|than|also|just|only|more|less|all|any|some|one|two|three|first|last|next|now|after|before|about|over|under|between|through|during|because|but|if|else|so|as|up|down|out|off)(?![a-z])/iu
+const RE_HAS_CJK = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/u
+
+function scoreLooksGibberish(text) {
+  if (RE_HAS_CJK.test(String(text ?? '').trim())) return false
+  const source = String(text ?? '').trim()
+  if (source === '') return false
+  if (RE_COMMON_WORD.test(source)) return false
+  const letters = source.replace(/[^A-Za-z]/gu, '')
+  if (letters.length < 8) return false
+  const lower = letters.toLowerCase()
+  const unique = new Set(lower).size
+  const vowels = (lower.match(/[aeiou]/gu) ?? []).length
+  const diversity = unique / lower.length
+  const vowelRatio = vowels / lower.length
+  return diversity < 0.5 || vowelRatio < 0.25
+}
 
 function scoreContentLength(text) {
   return Array.from(String(text ?? '').replace(/[\s\u3000]/gu, '').replace(/[，。！？、；：""''（）《》【】,.;:!?'"()<>\[\]]/gu, '')).length
@@ -144,6 +162,7 @@ function scoreRequest(text, context = {}) {
   push('topicShift', scoreTopicShift(source, context.recentTexts ?? []))
   push('reworkHistory', (context.reworkCount ?? 0) > 0)
   push('tooShort', chars > 0 && chars < 12)
+  push('gibberish', scoreLooksGibberish(source))
   push('namedDeliverable', RE_DELIVERABLE.test(source) || RE_DELIVERABLE_ZH.test(source))
   push('acceptanceWords', RE_ACCEPTANCE.test(source))
   push('readOnly', readOnly)

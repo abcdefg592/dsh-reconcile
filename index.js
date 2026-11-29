@@ -20,7 +20,10 @@ import {
 import {
   reconcile, readTask, readEvidence, writeSkeleton, setManual, currentVerdict,
 } from './src/reconcile.js'
-import { collectFacts, rankCandidates, buildQuestion, formatCandidates } from './src/probe.js'
+import {
+  collectFacts, rankCandidates, buildQuestion, formatCandidates,
+  detectTaskKind, buildIntakeQuestions, composePrompt,
+} from './src/probe.js'
 import { admitLocalRequest, jsonHeaders } from './src/http-guard.js'
 import { createIo } from './host/io.js'
 
@@ -333,7 +336,9 @@ export function apply(ctx, rawConfig = {}) {
       '交账：先核事实、再问意图。用户用指代词（那个页面/上次那份数据/老样子）时，先调 action=probe：'
       + '它会查 git 最近改动、按 mtime 排序的文件、本会话引用过的路径、页面目录与路由表，返回 2~3 个**带证据**的候选。'
       + '然后调 action=ask，把候选作为可点选项问用户（最后一项固定「我不知道，你替我定」）。'
-      + '没有证据的候选不会出现；查不到会退化成开放问题。禁止自己编候选。',
+      + '没有证据的候选不会出现；查不到会退化成开放问题。禁止自己编候选。'
+      + 'action=ask 还会按任务类型补问「效果」维度（动画问风格/节奏、页面问视觉方向/适配目标、文档问受众/篇幅、代码问改动范围/验收方式），'
+      + '总共最多 3 个问题；问完返回 completedPrompt —— 那是把原话和答案拼好的**可直接执行**的提示词，后续按它执行。',
     parameters: {
       type: 'object',
       properties: {
@@ -366,9 +371,11 @@ export function apply(ctx, rawConfig = {}) {
       log('info', 'probe', { request: request.slice(0, 60), candidates: candidates.length })
       entry.probe = { request, candidates, at: new Date().toISOString(), facts: summarizeFacts(facts) }
       const action = String(args?.action ?? 'probe')
+      const intake = detectTaskKind(request)
       if (action === 'probe') {
         return textResult([{
           request,
+          intake: { kind: intake.kind, label: intake.label, questions: buildIntakeQuestions(request) },
           candidates: candidates.map((c) => ({ path: c.path, score: c.score, evidence: c.evidence })),
           facts: summarizeFacts(facts),
           message: candidates.length === 0
@@ -388,17 +395,16 @@ export function apply(ctx, rawConfig = {}) {
       }
       const question = buildQuestion(request, candidates)
       if (typeof args?.question === 'string' && args.question.trim() !== '') question.question = args.question.trim()
-      const answer = await questions.ask({
-        questions: [{
-          id: 'target',
-          header: question.header,
-          question: question.question,
-          options: question.options,
-          multiSelect: false,
-        }],
-        agent,
-        signal: exec.signal,
-      })
+      // 目标 + 任务维度（效果/风格/时长…）一起问，最多 3 个问题；没有候选时只问维度。
+      const intakeQuestions = buildIntakeQuestions(request)
+      const asked = [
+        ...(candidates.length > 0
+          ? [{ id: 'target', header: question.header, question: question.question, options: question.options, multiSelect: false }]
+          : []),
+        ...intakeQuestions.map((q) => ({ id: q.id, header: q.header, question: q.question, options: q.options, multiSelect: false })),
+      ].slice(0, 3)
+      log('info', 'probe ask', { kind: intake.kind, questionCount: asked.length })
+      const answer = await questions.ask({ questions: asked, agent, signal: exec.signal })
       // 模型按要求先问了 → 释放写操作 gate（下一轮用户输入会重新评估）
       entry.gateReleased = true
       log('info', 'probe asked, gate released', { candidates: candidates.length })
@@ -407,15 +413,24 @@ export function apply(ctx, rawConfig = {}) {
       const custom = item?.custom
       const chosen = custom && custom.trim() !== '' ? custom.trim() : (selected[0] ?? '')
       const picked = candidates.find((c, index) => chosen.startsWith(`${String.fromCharCode(65 + index)}.`) || chosen.includes(c.path))
+      // 维度答案 → 拼成一段可执行的补全提示词（这就是「问完把提示词补一下」）
+      const dimensionAnswers = (answer?.answers ?? [])
+        .filter((a) => a?.id && a.id !== 'target')
+        .map((a) => ({ id: a.id, answer: String(a.custom ?? (a.selected ?? [])[0] ?? '').trim() }))
+        .filter((a) => a.answer !== '')
+      const completedPrompt = composePrompt(request, dimensionAnswers, picked ? [picked] : [])
+      log('info', 'probe ask done', { kind: intake.kind, dims: dimensionAnswers.length, picked: picked?.path ?? null })
       return textResult([{
         ok: true,
-        answered: chosen !== '',
+        answered: chosen !== '' || dimensionAnswers.length > 0,
         selected: chosen,
         path: picked?.path ?? null,
         evidence: picked?.evidence ?? [],
+        answers: dimensionAnswers,
+        completedPrompt,
         candidates: candidates.map((c) => ({ path: c.path, evidence: c.evidence })),
-        message: chosen === ''
-          ? '用户跳过了这道题：不要当成同意。改为按最保守的假设做，并在答复末尾写「我按 X 理解做的」。'
+        message: (chosen === '' && dimensionAnswers.length === 0)
+          ? '用户跳过了这些问题：不要当成同意。改为按最保守的假设做，并在答复末尾写「我按 X 理解做的」。'
           : picked
             ? `用户指向 ${picked.path}（证据：${picked.evidence.join('；')}）。接下来只对这个目标动手。`
             : `用户回答了「${chosen}」，与候选不完全一致，按用户原话执行。`,

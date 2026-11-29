@@ -14,7 +14,10 @@ import {
 } from '../src/taskfile.js'
 import { judgeItem, judgeAll, summarize, formatReport } from '../src/evidence.js'
 import { reconcile, overlay, setManual, readEvidence, readTask, WRITER, currentVerdict } from '../src/reconcile.js'
-import { rankCandidates, buildQuestion, extractPaths, collectFacts, FALLBACK_OPTION, MAX_OPTIONS } from '../src/probe.js'
+import {
+  rankCandidates, buildQuestion, extractPaths, collectFacts, FALLBACK_OPTION, MAX_OPTIONS,
+  detectTaskKind, buildIntakeQuestions, composePrompt,
+} from '../src/probe.js'
 import { admitLocalRequest, hostnameOf } from '../src/http-guard.js'
 
 let passed = 0
@@ -63,12 +66,26 @@ const NOW = Date.parse('2026-11-28T10:00:00.000Z')
     })
   }
 
-  test('打分：九项分值表与规格一致', () => {
+  test('打分：十项分值表与规格一致', () => {
     const map = Object.fromEntries(SIGNALS.map((s) => [s.id, s.delta]))
     assert.deepEqual(map, {
       deictic: 18, noCriterion: 15, wideWrite: 12, topicShift: 8, reworkHistory: 15,
-      tooShort: 10, namedDeliverable: -10, acceptanceWords: -20, readOnly: -15,
+      tooShort: 10, gibberish: 15, namedDeliverable: -10, acceptanceWords: -20, readOnly: -15,
     })
+  })
+
+  test('打分：乱码命中 gibberish，且不误伤中文与正常英文', () => {
+    const gibberish = scoreRequest('adsadadsdaffeew')
+    assert.ok(gibberish.hits.some((h) => h.id === 'gibberish'), '乱码没被识别')
+    assert.ok(gibberish.raw >= 30, `乱码分值应 ≥ 30，实际 ${gibberish.raw}`)
+    assert.equal(gibberish.band, 'none', '乱码仍不该打断（只让读数诚实）')
+
+    for (const text of ['fix the login bug', 'refactor auth module to use hooks', 'userAgentHeaderName']) {
+      assert.ok(!scoreRequest(text).hits.some((h) => h.id === 'gibberish'), `误伤英文：${text}`)
+    }
+    for (const text of ['把首页弄好看点', '做一段一分钟的动画片']) {
+      assert.ok(!scoreRequest(text).hits.some((h) => h.id === 'gibberish'), `误伤中文：${text}`)
+    }
   })
 
   test('打分：夹到 0~100', () => {
@@ -890,6 +907,9 @@ x
     '把上次那份数据整理一下导出成 xlsx',
     '重构整个项目',
     '解释一下「零模型调用」是什么意思',
+    'adsadadsdaffeew',
+    'asdfghjkl',
+    'userAgentHeaderName',
     '',
   ]
   test('客户端打分器：与宿主逐项一致（raw / band / hits / escalations / chars）', () => {
@@ -929,6 +949,41 @@ x
   })
 }
 
+/* --------------------- 10. 任务维度提问（intake） --------------------- */
+{
+  const CASES = [
+    ['做一段一分钟的动画片', 'animation', '风格'],
+    ['改一下那个页面', 'page', '视觉方向'],
+    ['写一份周报', 'doc', '受众'],
+    ['修一下这个 bug', 'code', '改动范围'],
+    ['随便弄点东西', 'generic', '交付物'],
+  ]
+  for (const [request, kind, dimensionLabel] of CASES) {
+    test(`intake：识别「${request}」为 ${kind} 并问「${dimensionLabel}」`, () => {
+      assert.equal(detectTaskKind(request).kind, kind)
+      const questions = buildIntakeQuestions(request)
+      assert.ok(questions.length >= 1 && questions.length <= 2, `问题数异常：${questions.length}`)
+      assert.ok(questions.some((q) => q.header.includes(dimensionLabel)), JSON.stringify(questions.map((q) => q.header)))
+    })
+  }
+
+  test('intake：问完能拼出可执行的补全提示词', () => {
+    const prompt = composePrompt(
+      '做一段一分钟的动画片',
+      [{ id: 'style', answer: '粗描边贴纸' }],
+      [{ path: 'assets/anim/intro.tsx' }],
+    )
+    assert.match(prompt, /一分钟/)
+    assert.match(prompt, /粗描边贴纸/)
+    assert.match(prompt, /assets\/anim\/intro\.tsx/)
+    assert.match(prompt, /按以上要求执行/)
+  })
+
+  test('intake：没有答案时原样返回，不长出空话', () => {
+    assert.equal(composePrompt(' 做一段动画 ', [], []), '做一段动画')
+  })
+}
+
 /* -------------------------------- 汇总 -------------------------------- */
 const total = passed + failed
 console.log(`\n自检：${passed}/${total} 通过${failed > 0 ? `，${failed} 失败` : ''}`)
@@ -938,4 +993,4 @@ if (failed > 0) {
   }
   process.exit(1)
 }
-console.log('全绿。覆盖：打分表 16 项 · TASK.md 解析/回写 14 项 · 证据判定 16 项 · 覆盖与防伪造 13 项 · 骨架与返工 4 项 · 跨站 8 项 · 候选排序 7 项 · 客户端打分器对拍 2 项 · 作用域护栏 1 项')
+console.log('全绿。覆盖：打分表 16 项 · TASK.md 解析/回写 14 项 · 证据判定 16 项 · 覆盖与防伪造 13 项 · 骨架与返工 4 项 · 跨站 8 项 · 候选排序 7 项 · 客户端打分器对拍 2 项 · 作用域护栏 1 项 · 任务维度提问 8 项')

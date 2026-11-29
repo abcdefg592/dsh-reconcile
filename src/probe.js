@@ -321,3 +321,194 @@ export async function collectFacts(io) {
 
   return facts
 }
+/* ------------------------------------------------------------------ */
+/* 任务维度提问（intake）：按任务类型问「效果」而不只问「哪个目标」      */
+/* ------------------------------------------------------------------ */
+
+/**
+ * 任务类型与要问的维度。
+ * 目的：用户说「做一段一分钟的动画」时，真正卡住执行的不是文件路径，是**风格/节奏/用途**；
+ * 只问「你指哪个文件」等于没问。这里给每种类型固定 2 个高价值维度，最多问 3 个问题（含目标）。
+ */
+const TASK_KINDS = [
+  {
+    kind: 'animation',
+    label: '动画/视频',
+    test: /(动画|动画片|短片|宣传片|视频|mv|motion|animat|render|镜头|分镜)/iu,
+    dimensions: [
+      {
+        id: 'style',
+        label: '风格',
+        question: '风格上想要哪一种？',
+        options: [
+          { label: '粗描边贴纸', description: '白底、粗黑边、撞色贴纸感，适合科普' },
+          { label: '扁平矢量', description: '纯色块 + 几何形状，干净利落' },
+          { label: '手绘线条', description: '线条逐笔生成，偏解释性' },
+          { label: '写实质感', description: '接近实拍/CGI，成本最高' },
+        ],
+      },
+      {
+        id: 'pacing',
+        label: '节奏与时长',
+        question: '节奏想怎么走？（时长按你原话，这里只定节奏）',
+        options: [
+          { label: '轻快，多切点', description: '信息密度高，适合短视频' },
+          { label: '张弛有度，几处长镜', description: '有呼吸，适合叙事' },
+          { label: '一镜到底', description: '连续运镜，不切镜' },
+        ],
+      },
+    ],
+  },
+  {
+    kind: 'page',
+    label: '页面/界面',
+    test: /(页面|网页|首页|界面|ui|ux|布局|组件|表单|弹窗|看板|dashboard|landing)/iu,
+    dimensions: [
+      {
+        id: 'look',
+        label: '视觉方向',
+        question: '视觉上想往哪边靠？',
+        options: [
+          { label: '留白极简', description: '大面积留白，弱边框' },
+          { label: '信息密集', description: '表格/列表优先，工具感' },
+          { label: '品牌感强', description: '有主色与图形语言' },
+        ],
+      },
+      {
+        id: 'device',
+        label: '适配目标',
+        question: '主要在什么尺寸上验收？',
+        options: [
+          { label: '375px 手机优先', description: '移动端先做，桌面跟随' },
+          { label: '1440px 桌面优先', description: '桌面先做，移动端可用即可' },
+          { label: '两者都要', description: '双端都要过验收' },
+        ],
+      },
+    ],
+  },
+  {
+    kind: 'doc',
+    label: '文档/内容',
+    test: /(文档|报告|周报|月报|简历|合同|手册|说明书|文案|文章|ppt|幻灯片|演示|doc|xlsx|表格)/iu,
+    dimensions: [
+      {
+        id: 'audience',
+        label: '受众',
+        question: '这份东西给谁看？',
+        options: [
+          { label: '给同事/合作方', description: '简洁、结论先行' },
+          { label: '给上级/客户', description: '正式、附依据' },
+          { label: '给自己', description: '要点齐即可' },
+        ],
+      },
+      {
+        id: 'length',
+        label: '篇幅',
+        question: '篇幅大概多少？',
+        options: [
+          { label: '一页纸', description: '控制在一屏/单页' },
+          { label: '3~5 页', description: '够展开论证' },
+          { label: '不限，按内容来', description: '完整优先' },
+        ],
+      },
+    ],
+  },
+  {
+    kind: 'code',
+    label: '代码改动',
+    test: /(函数|方法|接口|api|重构|修|bug|报错|异常|测试|单测|依赖|性能|typescript|python|javascript|react)/iu,
+    dimensions: [
+      {
+        id: 'scope',
+        label: '改动范围',
+        question: '允许改多大范围？',
+        options: [
+          { label: '只改这个文件', description: '尽量不扩散' },
+          { label: '可以动相邻模块', description: '允许顺带整理调入点' },
+          { label: '可以重构这一块', description: '结构性问题一次改干净' },
+        ],
+      },
+      {
+        id: 'verify',
+        label: '验收方式',
+        question: '怎么算改好了？',
+        options: [
+          { label: '现有测试跑通', description: '不新增测试' },
+          { label: '补一条能复现的测试', description: '先红后绿' },
+          { label: '我手动验证', description: '你给验证步骤即可' },
+        ],
+      },
+    ],
+  },
+]
+
+/** 通用兜底：认不出类型时问「交付物形态 + 验收标准」。 */
+const GENERIC_DIMENSIONS = [
+  {
+    id: 'deliverable',
+    label: '交付物',
+    question: '最后要交给你什么？',
+    options: [
+      { label: '直接改代码', description: '在工作区里动文件' },
+      { label: '给我一份文档', description: 'Markdown / 表格' },
+      { label: '只要结论/方案', description: '不落盘' },
+    ],
+  },
+  {
+    id: 'accept',
+    label: '验收标准',
+    question: '做到什么程度算完成？',
+    options: [
+      { label: '能跑通即可', description: '功能可用' },
+      { label: '要过现有测试', description: '命令退出码 0' },
+      { label: '要能复现验证', description: '我按你说的步骤能验' },
+    ],
+  },
+]
+
+const DIMENSION_LABELS = new Map()
+for (const kind of TASK_KINDS) for (const dim of kind.dimensions) DIMENSION_LABELS.set(dim.id, dim.label)
+for (const dim of GENERIC_DIMENSIONS) DIMENSION_LABELS.set(dim.id, dim.label)
+
+/** 识别任务类型；认不出返回 generic。 */
+export function detectTaskKind(text) {
+  const source = String(text ?? '')
+  for (const kind of TASK_KINDS) {
+    if (kind.test.test(source)) return { kind: kind.kind, label: kind.label, dimensions: kind.dimensions }
+  }
+  return { kind: 'generic', label: '通用', dimensions: GENERIC_DIMENSIONS }
+}
+
+/** 该任务要问的维度问题（最多 2 个，加上目标问题总共不超过 3 个）。 */
+export function buildIntakeQuestions(text) {
+  const detected = detectTaskKind(text)
+  return detected.dimensions.slice(0, 2).map((dim) => ({
+    id: dim.id,
+    header: dim.label,
+    question: dim.question,
+    options: dim.options.map((option) => ({ label: option.label, description: option.description })),
+  }))
+}
+
+/**
+ * 把「原始请求 + 用户答案 + 选中的候选目标」拼成一段可直接执行的补全提示词。
+ * @param {string} request 用户原话
+ * @param {Array<{id: string, answer: string}>} answers 维度答案
+ * @param {Array<{path: string}>} chosen 选中的目标（可为空）
+ * @returns {string}
+ */
+export function composePrompt(request, answers = [], chosen = []) {
+  const base = String(request ?? '').trim()
+  const parts = []
+  const target = chosen.map((c) => String(c?.path ?? '')).filter(Boolean)
+  if (target.length > 0) parts.push(`目标：${target.slice(0, 3).join('、')}`)
+  for (const item of answers) {
+    const answer = String(item?.answer ?? '').trim()
+    if (answer === '') continue
+    const label = DIMENSION_LABELS.get(String(item?.id ?? '')) ?? String(item?.id ?? '补充')
+    parts.push(`${label}：${answer}`)
+  }
+  if (parts.length === 0) return base
+  const body = base === '' ? '' : `${base}。`
+  return `${body}补充确认 —— ${parts.join('；')}。按以上要求执行；完成后逐条对照验收。`
+}
