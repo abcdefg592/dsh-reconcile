@@ -798,7 +798,9 @@ export function apply(ctx, rawConfig = {}) {
     const fingerprints = (parsed?.items ?? []).map((item) => ({
       id: item.id, text: item.text, digest: itemDigest(item),
     }))
-    const drift = diffPlan(entry?.originalPlan, fingerprints)
+    const drift = entry?.originalPlan
+      ? diffPlan(entry.originalPlan, fingerprints)
+      : { edited: [], removed: [], added: [], count: 0 }
     const drifted = applyPlanDrift(results, drift, manual, entry?.originalPlan ?? [])
     const quality = checkPlanQuality(parsed)
     const gated = applyQualityGates(drifted.results, quality)
