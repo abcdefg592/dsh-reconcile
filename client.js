@@ -222,6 +222,8 @@ function formatScore(result) {
       scoreLabel: '含糊度',
       scoreFailed: '评分请求失败',
       planEdited: '⚠ 清单被改过',
+      driftConfirm: '我确认改过',
+      driftConfirmRemoved: '我确认删除',
       stateFailed: '读取对账状态失败',
       bandNone: '不打断',
       hintAsk: '帮我问清楚',
@@ -261,6 +263,8 @@ function formatScore(result) {
       scoreLabel: 'Ambiguity',
       scoreFailed: 'scoring request failed',
       planEdited: '⚠ plan edited',
+      driftConfirm: 'I confirm the edit',
+      driftConfirmRemoved: 'I confirm the deletion',
       stateFailed: 'could not read reconciliation state',
       bandNone: 'no interruption',
       hintAsk: 'Help me clarify',
@@ -491,14 +495,19 @@ function formatScore(result) {
         }
       }, [sessionId, load, t])
 
-      const confirmManual = useCallback(async (itemId) => {
+      const confirmManual = useCallback(async (itemId, confirmChange = false) => {
         if (!sessionId) return
         setBusy(true)
         setError(null)
         setStatus(null)
         try {
-          await postJson('/manual', { sessionId, itemId, verdict: 'pass' })
-          if (alive.current) setStatus({ kind: 'ok', text: `${itemId} · ${t('manualPass')}` })
+          await postJson('/manual', { sessionId, itemId, verdict: 'pass', ...(confirmChange ? { confirmChange: true } : {}) })
+          if (alive.current) {
+            setStatus({
+              kind: 'ok',
+              text: `${itemId} · ${confirmChange ? t('driftConfirm') : t('manualPass')}`,
+            })
+          }
           await load(true)
         } catch (reason) {
           const message = reason instanceof Error ? reason.message : String(reason)
@@ -592,12 +601,17 @@ function formatScore(result) {
                 h('span', { style: { flex: '1 1 auto', minWidth: 0, wordBreak: 'break-word' } }, item.text),
                 h('span', { style: { ...verdictStyle(item.verdict), flex: '0 0 auto', whiteSpace: 'nowrap' } },
                   verdictLabel(t, item.verdict)),
-                item.evidence?.kind === 'manual' && item.verdict !== 'pass'
+                item.downgraded && item.verdict !== 'pass'
                   ? h('button', {
                     type: 'button', style: { ...S.button, flex: '0 0 auto' }, disabled: busy,
-                    onClick: () => { void confirmManual(item.id) },
-                  }, t('manualPass'))
-                  : null,
+                    onClick: () => { void confirmManual(item.id, true) },
+                  }, item.downgraded === 'removed' ? t('driftConfirmRemoved') : t('driftConfirm'))
+                  : item.evidence?.kind === 'manual' && item.verdict !== 'pass'
+                    ? h('button', {
+                      type: 'button', style: { ...S.button, flex: '0 0 auto' }, disabled: busy,
+                      onClick: () => { void confirmManual(item.id) },
+                    }, t('manualPass'))
+                    : null,
               ),
               // 原因单独一行：它永远比句子长，混在 flex 行里会把整行压扁
               item.reason || item.evidence?.detail

@@ -152,6 +152,52 @@ export function diffPlan(original, current) {
   return { edited, removed, added, count: edited.length + removed.length }
 }
 
+/**
+ * B 模式：清单被改过/删过之后，那些条目**一律降级成未验证**，直到用户手工确认。
+ *
+ * 动机：模型可以先把某条验收改软（或直接删掉），再自己调一次 check 拿到绿。
+ * 插件拦不住它改文件，但可以让「改过的条目不自动算过」——判定必须由人补一次确认。
+ * 用户点「我确认改过/我确认通过」后（manual[id] === 'pass'），该条恢复原判定。
+ *
+ * @param {Array<{id: string, text: string, verdict: string}>} results 本次对账结果
+ * @param {{edited: string[], removed: string[], added: string[], count: number}|null} drift 清单漂移
+ * @param {Record<string, string>} manual 人工判定（只来自内存，用户点击写入）
+ * @param {Array<{id: string, text: string}>} originalPlan 首次对账时的条目快照
+ * @returns {{results: Array, downgraded: Array<{id: string, kind: string}>, changed: boolean}}
+ */
+export function applyPlanDrift(results, drift, manual = {}, originalPlan = []) {
+  const list = Array.isArray(results) ? results.map((item) => ({ ...item })) : []
+  const downgraded = []
+  if (!drift || (!drift.edited?.length && !drift.removed?.length)) {
+    return { results: list, downgraded, changed: false }
+  }
+  const edited = new Set(drift.edited ?? [])
+  const removed = new Set(drift.removed ?? [])
+  const confirmed = (id) => manual?.[id] === 'pass'
+
+  for (const item of list) {
+    if (!edited.has(item.id) || confirmed(item.id)) continue
+    item.verdict = VERDICTS.UNVERIFIED
+    item.downgraded = 'edited'
+    item.reason = '这条验收在首次对账后被改过：改过的条目不会自动算通过，需要你确认（点「我确认改过」）'
+    downgraded.push({ id: item.id, kind: 'edited' })
+  }
+  for (const id of removed) {
+    if (list.some((item) => item.id === id)) continue
+    const original = (originalPlan ?? []).find((entry) => String(entry.id) === String(id))
+    const ok = confirmed(id)
+    list.push({
+      id,
+      text: original?.text ?? '',
+      verdict: ok ? VERDICTS.PASS : VERDICTS.UNVERIFIED,
+      downgraded: ok ? undefined : 'removed',
+      reason: ok ? '条目已被删除，但用户已确认' : '这条验收在首次对账后被删除：删除条目不会让未达标变少，需要你确认（点「我确认删除」）',
+    })
+    if (!ok) downgraded.push({ id, kind: 'removed' })
+  }
+  return { results: list, downgraded, changed: downgraded.length > 0 }
+}
+
 export function reportFromVerdicts(verdicts) {
   const list = Object.values(verdicts).map((v) => ({
     id: v.id,
@@ -277,27 +323,45 @@ export async function writeSkeleton(io, input = {}) {
 }
 
 /** 人工判定（用户点「通过」/「不通过」）。只允许写 manual 类型的项。 */
-export async function setManual(io, itemId, verdict, note) {
+/**
+ * 人工判定。默认只允许改 `manual` 证据项（插件实测的 pass/fail 人工不能改判）。
+ *
+ * `confirmPlanChange` 是给「清单被改过」用的受控例外：改过/删过的条目需要人补一次确认，
+ * 它们可能是 file/command 证据、甚至已经不在清单里（被删），所以这时放宽种类与存在性检查。
+ * 写入独立的 `planChangeDecisions` 段，和常规人工判定分开留痕。
+ */
+export async function setManual(io, itemId, verdict, note, { confirmPlanChange = false } = {}) {
   if (verdict !== VERDICTS.PASS && verdict !== VERDICTS.FAIL) {
     return { ok: false, message: `人工判定只能是 pass 或 fail，收到 ${verdict}` }
   }
   const task = await readTask(io)
   if (!task) return { ok: false, message: `没有 ${TASK_FILE}` }
   const item = task.parsed.items.find((it) => it.id === itemId)
-  if (!item) return { ok: false, message: `没有验收项 ${itemId}` }
-  if (item.evidence.kind !== 'manual') {
-    return { ok: false, message: `${itemId} 的证据类型是 ${item.evidence.kind}，以插件实测为准，人工不能改判` }
+  if (!confirmPlanChange) {
+    if (!item) return { ok: false, message: `没有验收项 ${itemId}` }
+    if (item.evidence.kind !== 'manual') {
+      return { ok: false, message: `${itemId} 的证据类型是 ${item.evidence.kind}，以插件实测为准，人工不能改判` }
+    }
+  } else if (!item) {
+    // 被删掉的条目也允许确认——否则「删掉就变绿」没有出口
+    const id = String(itemId ?? '').trim()
+    if (id === '') return { ok: false, message: '缺少验收项 id' }
   }
   const previous = await readEvidence(io)
   const data = previous.data ?? emptyEvidence({ task: task.parsed.frontmatter?.task ?? null, cwd: io.cwd })
-  data.manualDecisionsFromUi = data.manualDecisionsFromUi ?? {}
   const decision = {
     verdict,
     by: io.actor ?? 'user',
     at: new Date(io.now?.() ?? Date.now()).toISOString(),
     note: note ?? undefined,
   }
-  data.manualDecisionsFromUi[itemId] = decision
+  if (confirmPlanChange) {
+    data.planChangeDecisions = data.planChangeDecisions ?? {}
+    data.planChangeDecisions[itemId] = decision
+  } else {
+    data.manualDecisionsFromUi = data.manualDecisionsFromUi ?? {}
+    data.manualDecisionsFromUi[itemId] = decision
+  }
   await io.writeText(io.join(io.cwd, EVIDENCE_FILE), `${JSON.stringify(data, null, 2)}\n`)
-  return { ok: true, itemId, verdict, decision }
+  return { ok: true, itemId, verdict, decision, planChange: Boolean(confirmPlanChange) }
 }

@@ -153,6 +153,12 @@ const CASES = [
   { name: 'ReconcileTail/同工作区另一个会话的清单（应不渲染）', slot: 'conversation.chat.turnTail', draft: '', seed: [{ ...taskState, mine: false, touched: true, taskSession: 'session-other' }], expectNull: true },
   { name: 'ReconcileTail/清单前置区 session 就是本会话（应渲染）', slot: 'conversation.chat.turnTail', draft: '', seed: [{ ...taskState, mine: false, touched: false, taskSession: 'session-smoke' }] },
   {
+    name: 'ReconcileTail/条目被降级（应给出确认按钮）',
+    slot: 'conversation.chat.turnTail',
+    draft: '',
+    seed: [{ ...taskState, planDrift: { edited: ['A2'], removed: [], added: [], count: 1 }, verdict: { ...taskState.verdict, results: [{ id: 'A2', text: 'x', verdict: 'unverified', downgraded: 'edited', reason: 'y' }] } }],
+  },
+  {
     name: 'ReconcileTail/清单被改过（异常提示不崩）',
     slot: 'conversation.chat.turnTail',
     draft: '',

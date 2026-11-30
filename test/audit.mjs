@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 
 import { skeleton, parseTask, applyVerdicts, openConflict } from '../src/taskfile.js'
-import { diffPlan } from '../src/reconcile.js'
+import { diffPlan, applyPlanDrift } from '../src/reconcile.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const indexSource = readFileSync(path.join(here, '..', 'index.js'), 'utf8')
@@ -122,6 +122,58 @@ check('新增条目不算漂移（补清单是好事）', () => {
 })
 check('首次对账前没有快照 → 不算漂移', () => {
   assert.equal(diffPlan(null, [{ id: 'A1', text: 'x' }]).count, 0)
+})
+
+/* ------------------ B 模式：改过的条目强制降级 ------------------ */
+console.log('B 模式（改清单必须人确认）：')
+check('改软的条目 → 强制未验证，并标记 downgraded', () => {
+  const applied = applyPlanDrift(
+    [{ id: 'A1', text: 'x', verdict: 'pass' }, { id: 'A2', text: 'y', verdict: 'pass' }],
+    { edited: ['A1'], removed: [], added: [], count: 1 },
+    {},
+    [{ id: 'A1', text: 'x' }, { id: 'A2', text: 'y' }],
+  )
+  assert.equal(applied.results.find((r) => r.id === 'A1').verdict, 'unverified')
+  assert.equal(applied.results.find((r) => r.id === 'A1').downgraded, 'edited')
+  assert.equal(applied.results.find((r) => r.id === 'A2').verdict, 'pass', '没改的条目不该受影响')
+})
+check('删掉的条目 → 以未验证补回来（删掉不会让未达标变少）', () => {
+  const applied = applyPlanDrift(
+    [{ id: 'A1', text: 'x', verdict: 'pass' }],
+    { edited: [], removed: ['A3'], added: [], count: 1 },
+    {},
+    [{ id: 'A1', text: 'x' }, { id: 'A3', text: '原来的第三条' }],
+  )
+  const restored = applied.results.find((r) => r.id === 'A3')
+  assert.ok(restored, '被删的条目必须补回来')
+  assert.equal(restored.verdict, 'unverified')
+  assert.equal(restored.text, '原来的第三条')
+  assert.equal(applied.results.filter((r) => r.verdict !== 'pass').length, 1)
+})
+check('用户点确认后恢复原判定', () => {
+  const applied = applyPlanDrift(
+    [{ id: 'A1', text: 'x', verdict: 'pass' }],
+    { edited: ['A1'], removed: ['A3'], added: [], count: 2 },
+    { A1: 'pass', A3: 'pass' },
+    [{ id: 'A1', text: 'x' }, { id: 'A3', text: 'z' }],
+  )
+  assert.equal(applied.changed, false, '确认过就不该再降级')
+  assert.equal(applied.results.filter((r) => r.verdict !== 'pass').length, 0)
+})
+check('只新增条目不算漂移', () => {
+  const applied = applyPlanDrift(
+    [{ id: 'A1', text: 'x', verdict: 'pass' }],
+    { edited: [], removed: [], added: ['A9'], count: 0 },
+    {},
+    [{ id: 'A1', text: 'x' }],
+  )
+  assert.equal(applied.changed, false)
+})
+check('确认通道是受控的（confirmPlanChange 只在显式传 true 时放宽）', () => {
+  assert.match(indexSource, /confirmPlanChange: body\.confirmChange === true/, '路由没有透传确认标记')
+  const reconcileSource = readFileSync(path.join(here, '..', 'src', 'reconcile.js'), 'utf8')
+  assert.match(reconcileSource, /planChangeDecisions/, '确认记录没有独立留痕段')
+  assert.match(reconcileSource, /confirmPlanChange = false/, 'setManual 默认没有保持严格')
 })
 
 /* -------------------------- 反骚扰护栏 -------------------------- */

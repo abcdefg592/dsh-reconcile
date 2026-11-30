@@ -18,7 +18,7 @@ import {
   TASK_FILE, EVIDENCE_FILE, VERDICTS, parseTask, skeleton, needsSkeleton, hasRealItems, openConflict,
 } from './src/taskfile.js'
 import {
-  reconcile, readTask, readEvidence, writeSkeleton, setManual, currentVerdict, diffPlan,
+  reconcile, readTask, readEvidence, writeSkeleton, setManual, currentVerdict, diffPlan, applyPlanDrift,
 } from './src/reconcile.js'
 import {
   collectFacts, rankCandidates, buildQuestion, formatCandidates,
@@ -188,6 +188,31 @@ export function apply(ctx, rawConfig = {}) {
       verdicts = { ...picked.verdicts, stale: picked.stale, checkedAt: picked.checkedAt ?? picked.verdicts.checkedAt ?? null }
       headline = picked.headline
     }
+    // B 模式：清单被改过/删过 → 那些条目强制降级成未验证（用户点确认才恢复）。
+    // 删掉条目也不能让未达标数变少，被删的条目会以「未验证」补回来。
+    let planDrift = null
+    if (task && verdicts) {
+      planDrift = diffPlan(entry.originalPlan, task.items)
+      if (planDrift.count > 0) {
+        const applied = applyPlanDrift(verdicts.results ?? [], planDrift, entry.manual ?? {}, entry.originalPlan ?? [])
+        const unmet = applied.results.filter((item) => item.verdict !== 'pass').length
+        headline = `未达标：${unmet} 项`
+        verdicts = {
+          ...verdicts,
+          results: applied.results,
+          headline,
+          summary: {
+            ...(verdicts.summary ?? {}),
+            total: applied.results.length,
+            pass: applied.results.length - unmet,
+            unmet,
+          },
+        }
+        if (applied.changed) {
+          log('warn', 'plan drift downgraded', { edited: planDrift.edited, removed: planDrift.removed })
+        }
+      }
+    }
     // 只有占位项 / 没有验收项 → 不冒充「0 项未达标」，明确写「清单未建」。
     const needsSkeletonNow = Boolean(task && !hasRealItems(task))
     if (needsSkeletonNow) {
@@ -234,8 +259,8 @@ export function apply(ctx, rawConfig = {}) {
       mine: Boolean(entry.mine),
       taskSession: task?.frontmatter?.session ? String(task.frontmatter.session) : null,
       tampered: Boolean(entry.tampered),
-      // 清单漂移：首次对账时 vs 现在。非零表示验收条目被改过/删过（重新对账也擦不掉这条痕迹）
-      planDrift: task ? diffPlan(entry.originalPlan, task.items) : null,
+      // 清单漂移：首次对账时 vs 现在。非零表示验收条目被改过/删过（改过的条目已被强制降级）
+      planDrift,
       band: task ? 'task' : (entry.score?.band ?? 'none'),
     }
   }
@@ -828,7 +853,10 @@ export function apply(ctx, rawConfig = {}) {
       const agent = agentFromRequest(ctx, String(body.sessionId ?? ''))
       if (!agent) return json({ ok: false, error: 'session-not-live' }, 404)
       const io = ioFor(agent)
-      const result = await setManual(io, String(body.itemId ?? ''), String(body.verdict ?? ''), body.note)
+      const result = await setManual(io, String(body.itemId ?? ''), String(body.verdict ?? ''), body.note, {
+        // 用户在面板上点「我确认改过 / 我确认删除」时带上 confirmChange
+        confirmPlanChange: body.confirmChange === true,
+      })
       if (!result.ok) return json({ ok: false, message: result.message }, 400)
       // 记忆里留一份：下一次对账的 manual 判定只认这里，不认文件。
       const entry = stateOf(agent.session.id)
