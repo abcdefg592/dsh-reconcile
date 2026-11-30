@@ -254,6 +254,8 @@ export function skeleton({ slug, created, ambiguity = 0, goal = '', constraints 
     `status: ${status}`,
     `ambiguity: ${Math.round(ambiguity)}`,
     ...(session ? [`session: ${session}`] : []),
+    // 新清单默认「未确认」：出题权归用户，他点一次确认才生效（老清单没有这行，按已确认处理）
+    ...(status === 'open' || status === 'doing' ? ['confirmed: false'] : []),
     '---',
     '',
     '# 目标',
@@ -290,6 +292,38 @@ export function openConflict(existing, next) {
     ? `这份清单属于另一个会话（session: ${existingSession}），不能在这里静默覆盖。`
     : `工作区里已有一份不同的任务清单（${existingSlug ?? '未命名'}），不能静默覆盖。`
   return { reason, existingSlug, existingSession }
+}
+
+/**
+ * 清单确认状态。
+ * - 前置区没有 `confirmed:` 行 = 老清单，按**已确认**处理（不追溯打扰）
+ * - `confirmed: false` = 新建清单，等待用户点确认
+ */
+export function isPlanConfirmed(parsed) {
+  const raw = parsed?.frontmatter?.confirmed
+  if (raw === undefined || raw === null || raw === '') return true
+  return String(raw).toLowerCase() === 'true'
+}
+
+/**
+ * 把清单标记为「用户已确认」。只改/插入前置区那一行，其余字节原样保留。
+ */
+export function confirmPlan(markdown) {
+  const lines = normalizeNewlines(markdown).split('\n')
+  if (lines.length === 0 || !RE_FM.test(lines[0])) return { markdown, changed: false }
+  let end = -1
+  for (let i = 1; i < lines.length; i++) if (RE_FM.test(lines[i])) { end = i; break }
+  if (end < 0) return { markdown, changed: false }
+  for (let i = 1; i < end; i++) {
+    if (/^\s*confirmed\s*:/iu.test(lines[i])) {
+      const next = lines[i].replace(/(confirmed\s*:\s*).*$/iu, '$1true')
+      if (next === lines[i]) return { markdown, changed: false }
+      lines[i] = next
+      return { markdown: lines.join('\n'), changed: true }
+    }
+  }
+  lines.splice(end, 0, 'confirmed: true')
+  return { markdown: lines.join('\n'), changed: true }
 }
 
 /**

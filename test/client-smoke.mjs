@@ -159,6 +159,18 @@ const CASES = [
     seed: [{ ...taskState, planDrift: { edited: ['A2'], removed: [], added: [], count: 1 }, verdict: { ...taskState.verdict, results: [{ id: 'A2', text: 'x', verdict: 'unverified', downgraded: 'edited', reason: 'y' }] } }],
   },
   {
+    name: 'ReconcileTail/清单待确认（应出确认按钮）',
+    slot: 'conversation.chat.turnTail',
+    draft: '',
+    seed: [{ ...taskState, planConfirmed: false }],
+  },
+  {
+    name: 'ReconcileTail/质量不合格（应出告警）',
+    slot: 'conversation.chat.turnTail',
+    draft: '',
+    seed: [{ ...taskState, quality: { ok: false, blockedIds: ['A1'], blocking: [{ id: 'A1', code: 'too-short', message: 'A1 句子太短' }], warnings: [] } }],
+  },
+  {
     name: 'ReconcileTail/清单被改过（异常提示不崩）',
     slot: 'conversation.chat.turnTail',
     draft: '',

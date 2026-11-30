@@ -12,8 +12,9 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 
-import { skeleton, parseTask, applyVerdicts, openConflict, itemDigest } from '../src/taskfile.js'
+import { skeleton, parseTask, applyVerdicts, openConflict, itemDigest, isPlanConfirmed, confirmPlan } from '../src/taskfile.js'
 import { diffPlan, applyPlanDrift } from '../src/reconcile.js'
+import { checkPlanQuality, applyQualityGates } from '../src/quality.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const indexSource = readFileSync(path.join(here, '..', 'index.js'), 'utf8')
@@ -191,6 +192,75 @@ check('确认通道是受控的（confirmPlanChange 只在显式传 true 时放�
   const reconcileSource = readFileSync(path.join(here, '..', 'src', 'reconcile.js'), 'utf8')
   assert.match(reconcileSource, /planChangeDecisions/, '确认记录没有独立留痕段')
   assert.match(reconcileSource, /confirmPlanChange = false/, 'setManual 默认没有保持严格')
+})
+
+/* ---------------------- 清单质量门槛 ---------------------- */
+console.log('清单质量门槛：')
+check('合格清单 → ok', () => {
+  const parsed = parseTask(skeleton({
+    slug: 't',
+    created: 'x',
+    items: [
+      { id: 'A1', text: '首页在 375px 下没有横向滚动', evidence: 'command `node test.mjs`' },
+      { id: 'A2', text: 'README 含「## 安装」一节', evidence: 'file `README.md` 断言: 含 "## 安装"' },
+      { id: 'A3', text: '构建命令退出码为 0', evidence: 'command `pnpm build`' },
+    ],
+  }))
+  const quality = checkPlanQuality(parsed)
+  assert.equal(quality.ok, true, quality.blocking.map((i) => i.message).join('；'))
+})
+check('短句 → 判不合格（不能算通过）', () => {
+  const parsed = parseTask(skeleton({
+    slug: 't',
+    created: 'x',
+    items: [{ id: 'A1', text: '有入口', evidence: 'command `echo 1`' }],
+  }))
+  const quality = checkPlanQuality(parsed)
+  assert.equal(quality.ok, false)
+  assert.ok(quality.blockedIds.includes('A1'))
+})
+check('缺命令/缺路径 → 判不合格', () => {
+  const parsed = parseTask(skeleton({
+    slug: 't',
+    created: 'x',
+    items: [
+      { id: 'A1', text: '构建命令退出码为 0', evidence: 'command ' },
+      { id: 'A2', text: 'README 有对应章节', evidence: 'file ' },
+    ],
+  }))
+  const quality = checkPlanQuality(parsed)
+  assert.ok(quality.blocking.some((i) => i.code === 'no-evidence'))
+})
+check('质量不合格的条目被强制未验证', () => {
+  const quality = {
+    ok: false,
+    blockedIds: ['A1'],
+    blocking: [{ id: 'A1', code: 'too-short', message: 'A1 句子太短' }],
+    warnings: [],
+  }
+  const applied = applyQualityGates([{ id: 'A1', verdict: 'pass' }, { id: 'A2', verdict: 'pass' }], quality)
+  assert.equal(applied.results.find((r) => r.id === 'A1').verdict, 'unverified')
+  assert.equal(applied.results.find((r) => r.id === 'A1').qualityIssue, true)
+  assert.equal(applied.results.find((r) => r.id === 'A2').verdict, 'pass')
+})
+
+/* ---------------------- 清单待用户确认 ---------------------- */
+console.log('清单待确认：')
+check('新建清单默认未确认，确认后变 true', () => {
+  const md = skeleton({ slug: 't', created: 'x', items: [{ id: 'A1', text: '首页在 375px 下没有横向滚动', evidence: 'command `node test.mjs`' }] })
+  const parsed = parseTask(md)
+  assert.equal(isPlanConfirmed(parsed), false, '新清单应该是待确认')
+  const confirmed = confirmPlan(md)
+  assert.equal(confirmed.changed, true)
+  assert.equal(isPlanConfirmed(parseTask(confirmed.markdown)), true)
+})
+check('老清单没有 confirmed 行 → 按已确认处理（不追溯打扰）', () => {
+  const parsed = parseTask('# 目标\n\n## 验收项\n- [x] A1 老清单条目 | 证据: command `echo 1`')
+  assert.equal(isPlanConfirmed(parsed), true)
+})
+check('确认只能由面板触发（模型没有对应工具动作）', () => {
+  assert.match(indexSource, /confirmPlan\(read\.raw/, '缺少确认路由实现')
+  assert.ok(!/enum: \[[^\]]*'confirm'/u.test(indexSource), '工具动作里不该出现 confirm（否则模型能自己确认）')
 })
 
 /* -------------------------- 反骚扰护栏 -------------------------- */

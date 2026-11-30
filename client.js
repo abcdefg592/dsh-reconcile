@@ -224,6 +224,9 @@ function formatScore(result) {
       planEdited: '⚠ 清单被改过',
       driftConfirm: '我确认改过',
       driftConfirmRemoved: '我确认删除',
+      confirmPlan: '确认清单',
+      planUnconfirmed: '⚠ 清单待你确认',
+      qualityBad: '⚠ 清单质量不合格',
       stateFailed: '读取对账状态失败',
       bandNone: '不打断',
       hintAsk: '帮我问清楚',
@@ -265,6 +268,9 @@ function formatScore(result) {
       planEdited: '⚠ plan edited',
       driftConfirm: 'I confirm the edit',
       driftConfirmRemoved: 'I confirm the deletion',
+      confirmPlan: 'Confirm plan',
+      planUnconfirmed: '⚠ plan awaiting your confirmation',
+      qualityBad: '⚠ plan quality problems',
       stateFailed: 'could not read reconciliation state',
       bandNone: 'no interruption',
       hintAsk: 'Help me clarify',
@@ -495,6 +501,24 @@ function formatScore(result) {
         }
       }, [sessionId, load, t])
 
+      // 确认清单：新清单要人在面板点一次才开始计分（模型没这个通道）
+      const confirmPlanClick = useCallback(async () => {
+        if (!sessionId) return
+        setBusy(true)
+        setError(null)
+        setStatus(null)
+        try {
+          await postJson('/confirm', { sessionId })
+          if (alive.current) setStatus({ kind: 'ok', text: t('confirmPlan') })
+          await load(true)
+        } catch (reason) {
+          const message = reason instanceof Error ? reason.message : String(reason)
+          if (alive.current) setStatus({ kind: 'err', text: `${t('checkFailed')}：${message}` })
+        } finally {
+          if (alive.current) setBusy(false)
+        }
+      }, [sessionId, load, t])
+
       const confirmManual = useCallback(async (itemId, confirmChange = false) => {
         if (!sessionId) return
         setBusy(true)
@@ -581,6 +605,21 @@ function formatScore(result) {
             }, `${t('planEdited')} ${[...(state.planDrift.edited ?? []), ...(state.planDrift.removed ?? [])].join(',')}`)
             : null,
           state.tampered ? h('span', { style: S.dangerBadge }, 'evidence.json 被外部改过，已忽略') : null,
+          state.planConfirmed === false
+            ? h('button', {
+              type: 'button',
+              style: { ...S.button, color: T.danger, borderColor: T.danger },
+              disabled: busy,
+              title: '新清单要你点一次确认才开始计分（模型不能自己确认）',
+              onClick: () => { void confirmPlanClick() },
+            }, t('confirmPlan'))
+            : null,
+          state.quality && state.quality.ok === false
+            ? h('span', {
+              style: S.dangerBadge,
+              title: (state.quality.blocking ?? []).map((issue) => issue.message).join('；'),
+            }, `${t('qualityBad')} ${(state.quality.blocking ?? []).length}`)
+            : null,
         ),
         !task
           ? h('div', { style: S.row },

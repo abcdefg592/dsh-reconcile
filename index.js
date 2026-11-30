@@ -16,6 +16,7 @@ import { randomUUID, createHash } from 'node:crypto'
 import { scoreRequest, formatScore, textSimilarity } from './src/ambiguity.js'
 import {
   TASK_FILE, EVIDENCE_FILE, VERDICTS, parseTask, skeleton, needsSkeleton, hasRealItems, openConflict, itemDigest,
+  isPlanConfirmed, confirmPlan,
 } from './src/taskfile.js'
 import {
   reconcile, readTask, readEvidence, writeSkeleton, setManual, currentVerdict, diffPlan, applyPlanDrift,
@@ -25,6 +26,7 @@ import {
   detectTaskKind, buildIntakeQuestions, composePrompt,
 } from './src/probe.js'
 import { admitLocalRequest, jsonHeaders } from './src/http-guard.js'
+import { checkPlanQuality, applyQualityGates } from './src/quality.js'
 import { createIo } from './host/io.js'
 
 export const name = 'dsh-reconcile'
@@ -155,35 +157,43 @@ export function apply(ctx, rawConfig = {}) {
           ? fingerprints
           : result.results.map((r) => ({ id: r.id, text: r.text }))
       }
-      // B 模式：对账结果也要按漂移降级，否则工具输出说 4/4、面板说 1 项，模型会照着错的报。
-      const driftNow = diffPlan(entry.originalPlan, fingerprints)
-      if (driftNow.count > 0) {
-        const applied = applyPlanDrift(entry.verdict.results, driftNow, entry.manual ?? {}, entry.originalPlan ?? [])
-        const unmet = applied.results.filter((item) => item.verdict !== 'pass').length
-        const bumpedHeadline = `未达标：${unmet} 项`
-        entry.verdict = {
-          ...entry.verdict,
-          results: applied.results,
-          headline: bumpedHeadline,
-          summary: {
-            ...(entry.verdict.summary ?? {}),
-            total: applied.results.length,
-            pass: applied.results.length - unmet,
-            unmet,
-          },
-        }
-        log('warn', 'check result downgraded by plan drift', { edited: driftNow.edited, removed: driftNow.removed })
-        // 返回给模型的报告同步（保持「工具看到的」和「面板看到的」一致）
-        result.headline = bumpedHeadline
-        result.summary = entry.verdict.summary
-        result.results = applied.results
+      // 三道闸门（漂移 / 质量 / 待确认）也要套到工具输出上，
+      // 否则工具说 4/4、面板说 1 项，模型会照着错的报。
+      const gated = applyGates(entry, entry.verdict.results, checkedPlan?.parsed ?? null, entry.manual ?? {})
+      entry.verdict = {
+        ...entry.verdict,
+        results: gated.results,
+        headline: gated.headline,
+        summary: gated.summary,
+      }
+      if (gated.changed) {
+        log('warn', 'check result downgraded by gates', {
+          drift: gated.drift.edited.length + '+' + gated.drift.removed.length,
+          quality: gated.quality.blocking.length,
+          confirmed: gated.confirmed,
+        })
+      }
+      result.headline = gated.headline
+      result.summary = gated.summary
+      result.results = gated.results
+      const gateLines = []
+      if (gated.drift.count > 0) {
+        gateLines.push('⚠ 清单被改过：' + [...gated.drift.edited, ...gated.drift.removed].join('、') + ' —— 改过/删过的条目不自动算通过，需要用户在面板上确认')
+      }
+      if (!gated.quality.ok) {
+        gateLines.push('⚠ 清单质量不合格：' + gated.quality.blocking.map((issue) => issue.message).slice(0, 4).join('；'))
+      }
+      if (!gated.confirmed) {
+        gateLines.push('⚠ 清单待用户确认：新清单要用户在面板点「确认清单」之后才开始计分')
+      }
+      if (gateLines.length > 0) {
         result.report = {
           ...(result.report ?? {}),
-          headline: bumpedHeadline,
+          headline: gated.headline,
           lines: [
-            `对账：${applied.results.length - unmet}/${applied.results.length} 通过，未达标 ${unmet} 项`,
+            '对账：' + gated.summary.pass + '/' + gated.summary.total + ' 通过，未达标 ' + gated.summary.unmet + ' 项',
             ...(result.report?.lines ?? []).slice(1),
-            `⚠ 清单被改过：${[...driftNow.edited, ...driftNow.removed].join('、')} —— 改过/删过的条目不自动算通过，需要用户在面板上确认`,
+            ...gateLines,
           ],
         }
       }
@@ -226,29 +236,28 @@ export function apply(ctx, rawConfig = {}) {
       verdicts = { ...picked.verdicts, stale: picked.stale, checkedAt: picked.checkedAt ?? picked.verdicts.checkedAt ?? null }
       headline = picked.headline
     }
-    // B 模式：清单被改过/删过 → 那些条目强制降级成未验证（用户点确认才恢复）。
-    // 删掉条目也不能让未达标数变少，被删的条目会以「未验证」补回来。
+    // 三道闸门（漂移 / 质量 / 待确认）统一套在判定上，面板与工具输出看到的是同一份结果。
     let planDrift = null
+    let planQuality = null
+    let planConfirmed = true
     if (task && verdicts) {
-      planDrift = diffPlan(entry.originalPlan, task.items.map((item) => ({ id: item.id, text: item.text, digest: itemDigest(item) })))
-      if (planDrift.count > 0) {
-        const applied = applyPlanDrift(verdicts.results ?? [], planDrift, entry.manual ?? {}, entry.originalPlan ?? [])
-        const unmet = applied.results.filter((item) => item.verdict !== 'pass').length
-        headline = `未达标：${unmet} 项`
-        verdicts = {
-          ...verdicts,
-          results: applied.results,
-          headline,
-          summary: {
-            ...(verdicts.summary ?? {}),
-            total: applied.results.length,
-            pass: applied.results.length - unmet,
-            unmet,
-          },
-        }
-        if (applied.changed) {
-          log('warn', 'plan drift downgraded', { edited: planDrift.edited, removed: planDrift.removed })
-        }
+      const gated = applyGates(entry, verdicts.results ?? [], task, entry.manual ?? {})
+      planDrift = gated.drift
+      planQuality = gated.quality
+      planConfirmed = gated.confirmed
+      headline = gated.headline
+      verdicts = {
+        ...verdicts,
+        results: gated.results,
+        headline,
+        summary: { ...(verdicts.summary ?? {}), ...gated.summary },
+      }
+      if (gated.changed) {
+        log('warn', 'gates downgraded', {
+          drift: gated.drift.edited.length + '+' + gated.drift.removed.length,
+          quality: gated.quality.blocking.length,
+          confirmed: gated.confirmed,
+        })
       }
     }
     // 只有占位项 / 没有验收项 → 不冒充「0 项未达标」，明确写「清单未建」。
@@ -299,6 +308,8 @@ export function apply(ctx, rawConfig = {}) {
       tampered: Boolean(entry.tampered),
       // 清单漂移：首次对账时 vs 现在。非零表示验收条目被改过/删过（改过的条目已被强制降级）
       planDrift,
+      quality: planQuality,
+      planConfirmed,
       band: task ? 'task' : (entry.score?.band ?? 'none'),
     }
   }
@@ -405,12 +416,18 @@ export function apply(ctx, rawConfig = {}) {
           items: normalized,
         })
         const parsed = parseTask(written.markdown)
+        const quality = checkPlanQuality(parsed)
         return textResult([{
           ok: true,
           path: rel(io.cwd, written.path),
           items: parsed.items.length,
           warnings: parsed.warnings,
-          message: `已写 ${TASK_FILE}：${parsed.items.length} 条验收项。运行 reconcile action=check 开始对账。`
+          quality,
+          // 新清单默认未确认：出题权归用户，他点一次「确认清单」才开始计分
+          planConfirmed: isPlanConfirmed(parsed),
+          message: `已写 ${TASK_FILE}：${parsed.items.length} 条验收项。`
+            + (quality.ok ? '' : ` 质量检查未通过（${quality.blocking.length} 条：${quality.blocking.map((i) => i.message).slice(0, 3).join('；')}），先改好再对账。`)
+            + ` 这份清单待用户在面板上点「确认清单」后才开始计分（模型不能自己确认）。`
             + ` 建议：${TASK_FILE} 进 git，${EVIDENCE_FILE} 加进 .gitignore（机器产物，每次对账都会变）。`,
         }])
       }
@@ -768,6 +785,47 @@ export function apply(ctx, rawConfig = {}) {
   }
 
   /* ------------------------------------------------------------------ */
+  /* 判定闸门：清单漂移 + 清单质量 + 待用户确认                            */
+  /* ------------------------------------------------------------------ */
+
+  /**
+   * 把三道闸门套到一份判定上（面板和工具输出共用，保证两边看到的一致）：
+   *  1. 漂移：首次对账后被改过/删过的条目 → 未验证（要人确认）
+   *  2. 质量：太短 / 缺证据 / 占位 → 未验证（改好再对账）
+   *  3. 确认：新清单要用户点一次「确认清单」才计分
+   */
+  const applyGates = (entry, results, parsed, manual = entry?.manual ?? {}) => {
+    const fingerprints = (parsed?.items ?? []).map((item) => ({
+      id: item.id, text: item.text, digest: itemDigest(item),
+    }))
+    const drift = diffPlan(entry?.originalPlan, fingerprints)
+    const drifted = applyPlanDrift(results, drift, manual, entry?.originalPlan ?? [])
+    const quality = checkPlanQuality(parsed)
+    const gated = applyQualityGates(drifted.results, quality)
+    const confirmed = isPlanConfirmed(parsed)
+    let list = gated.results
+    if (!confirmed) {
+      list = list.map((item) => ({
+        ...item,
+        verdict: 'unverified',
+        pendingConfirm: true,
+        reason: '清单还没经你确认：确认之后才开始计分',
+      }))
+    }
+    const unmet = list.filter((item) => item.verdict !== 'pass').length
+    return {
+      results: list,
+      drift,
+      quality,
+      confirmed,
+      downgraded: [...drifted.downgraded, ...gated.downgraded],
+      changed: drifted.changed || gated.changed || !confirmed,
+      headline: `未达标：${unmet} 项`,
+      summary: { total: list.length, pass: list.length - unmet, unmet },
+    }
+  }
+
+  /* ------------------------------------------------------------------ */
   /* 收尾：turn 结束时自动跑一次对账，保证状态新鲜                         */
   /* ------------------------------------------------------------------ */
 
@@ -885,6 +943,23 @@ export function apply(ctx, rawConfig = {}) {
           ? { report: result.report, headline: result.headline, summary: result.summary, checkedAt: result.checkedAt }
           : { code: result?.code, message: result?.message, headline: result?.headline },
       })
+    }],
+    ['/api/dsh-reconcile/confirm', ['POST'], async (request) => {
+      const body = await readJson(request)
+      const agent = agentFromRequest(ctx, String(body.sessionId ?? ''))
+      if (!agent) return json({ ok: false, error: 'session-not-live' }, 404)
+      const io = ioFor(agent)
+      const read = await readTask(io)
+      if (!read) return json({ ok: false, error: 'no-task' }, 404)
+      // 出题权归用户：这一步只能由面板上的人点击触发，模型没有对应工具
+      const confirmed = confirmPlan(read.raw ?? '')
+      if (!confirmed.changed && isPlanConfirmed(read.parsed)) {
+        return json({ ok: true, already: true })
+      }
+      await io.writeText(read.path, confirmed.markdown)
+      log('info', 'plan confirmed by user', { sessionId: agent.session?.id ?? null })
+      await runCheck(agent)
+      return json({ ok: true, confirmed: true })
     }],
     ['/api/dsh-reconcile/manual', ['POST'], async (request) => {
       const body = await readJson(request)
