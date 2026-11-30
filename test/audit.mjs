@@ -231,6 +231,28 @@ check('缺命令/缺路径 → 判不合格', () => {
   const quality = checkPlanQuality(parsed)
   assert.ok(quality.blocking.some((i) => i.code === 'no-evidence'))
 })
+check('「看着合格但很松」的句子 → 判不合格（复用含糊度信号 + 锚点检查）', () => {
+  for (const text of ['页面流畅就行', '体验优化一下', '那个页面改一下', '测试全部通过']) {
+    const parsed = parseTask(skeleton({
+      slug: 't',
+      created: 'x',
+      items: [{ id: 'A1', text, evidence: 'manual' }],
+    }))
+    const quality = checkPlanQuality(parsed)
+    assert.equal(quality.ok, false, `「${text}」应当判不合格`)
+    assert.ok(quality.blockedIds.includes('A1'), `「${text}」应当被降级`)
+  }
+})
+check('有可判定锚点的句子不误伤', () => {
+  for (const [text, evidence] of [
+    ['首页在 375px 下没有横向滚动', 'command `node test.mjs`'],
+    ['构建命令退出码为 0', 'command `pnpm build`'],
+    ['README 含「## 安装」一节', 'file `README.md` 断言: 含 "## 安装"'],
+  ]) {
+    const parsed = parseTask(skeleton({ slug: 't', created: 'x', items: [{ id: 'A1', text, evidence }] }))
+    assert.equal(checkPlanQuality(parsed).ok, true, `「${text}」不该被判不合格`)
+  }
+})
 check('质量不合格的条目被强制未验证', () => {
   const quality = {
     ok: false,

@@ -16,6 +16,7 @@
  *  - id 重复
  */
 import { hasRealItems, isPlaceholderItem } from './taskfile.js'
+import { scoreRequest } from './ambiguity.js'
 
 export const QUALITY_CODES = {
   NO_ITEMS: 'no-items',
@@ -25,6 +26,7 @@ export const QUALITY_CODES = {
   DUPLICATE_ID: 'dup-id',
   COUNT: 'count',
   TOO_MANY_MANUAL: 'too-many-manual',
+  VAGUE: 'vague',
 }
 
 /** 需要强制降级的码（其余只是提醒） */
@@ -32,7 +34,41 @@ const BLOCKING = new Set([
   QUALITY_CODES.PLACEHOLDER,
   QUALITY_CODES.TOO_SHORT,
   QUALITY_CODES.NO_EVIDENCE,
+  QUALITY_CODES.VAGUE,
 ])
+
+/**
+ * 「可判定的锚点」：一句话里有它，才谈得上真假。
+ * 数字+单位 / 引号里的字面量 / 文件路径 / 比较词。
+ * 没有锚点的验收句（「页面流畅就行」「体验好一点」）就是典型的「看似合格但很松」。
+ */
+const RE_ANCHOR = /(\d+\s*(px|ms|s|秒|个|条|次|行|%|倍|元|字|kb|mb)|\d{2,}|"[^"]+"|「[^」]+」|'[^']+'|[\w-]+\.(?:md|json|js|mjs|cjs|ts|tsx|jsx|py|html|css|yml|yaml|txt|png|jpg|svg)\b|[/\\][\w.-]+[/\\]|含|包含|不少于|不超过|等于|退出码|返回|存在|没有|不为|不出现|>=|<=|==|===)/iu
+
+function hasAnchor(text) {
+  return RE_ANCHOR.test(String(text ?? ''))
+}
+
+/** 含糊度打分（复用请求打分那 10 个信号，不另造词表） */
+function vagueIssue(text) {
+  const score = scoreRequest(text)
+  if (score.raw >= 40) {
+    const reasons = (score.hits ?? []).slice(0, 2).map((hit) => hit.label ?? hit.name ?? hit).join('、')
+    return {
+      level: 'blocking',
+      message: `含糊度 ${score.raw}（${reasons || '无法机判'}），这条没法判定真假`,
+    }
+  }
+  if (!hasAnchor(text)) {
+    return {
+      level: 'blocking',
+      message: `没有可判定的锚点（数字/引用/路径/比较词都没有）：这类「看着像验收、其实没标准」的句子最松`,
+    }
+  }
+  if (score.raw >= 25) {
+    return { level: 'warning', message: `含糊度 ${score.raw}，建议补一个具体数字或字面量` }
+  }
+  return null
+}
 
 const RE_CJK = /[\u4e00-\u9fff]/u
 
@@ -87,6 +123,14 @@ export function checkPlanQuality(parsed) {
 
     const short = textLengthIssue(item.text)
     if (short) blocking.push({ id, code: QUALITY_CODES.TOO_SHORT, message: `${id || '?'} ${short}` })
+
+    // 含糊度：复用请求打分器 + 「有没有可判定的锚点」
+    const vague = vagueIssue(item.text)
+    if (vague?.level === 'blocking') {
+      blocking.push({ id, code: QUALITY_CODES.VAGUE, message: `${id || '?'} ${vague.message}` })
+    } else if (vague?.level === 'warning') {
+      warnings.push({ id, code: QUALITY_CODES.VAGUE, message: `${id || '?'} ${vague.message}` })
+    }
 
     const noEvidence = evidenceIssue(item.evidence)
     if (noEvidence) blocking.push({ id, code: QUALITY_CODES.NO_EVIDENCE, message: `${id || '?'} ${noEvidence}` })

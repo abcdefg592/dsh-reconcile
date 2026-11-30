@@ -1,40 +1,48 @@
-// 快速验证清单确认 / 质量检查的纯函数行为
+// 快速验证清单质量：含糊度 + 可判定锚点
 import { skeleton, parseTask, isPlanConfirmed, confirmPlan } from '../src/taskfile.js'
 import { checkPlanQuality, applyQualityGates } from '../src/quality.js'
 
-const good = skeleton({
-  slug: 't',
-  created: '2026-11-30T00:00:00Z',
-  session: 's1',
-  items: [
-    { id: 'A1', text: '首页在 375px 下没有横向滚动', evidence: 'command `node test.mjs`' },
-    { id: 'A2', text: 'README 含「## 安装」一节', evidence: 'file `README.md` 断言: 含 "## 安装"' },
-    { id: 'A3', text: '构建命令退出码为 0', evidence: 'command `pnpm build`' },
-  ],
-})
+const cases = [
+  ['页面流畅就行', 'manual'],
+  ['体验优化一下', 'manual'],
+  ['那个页面改一下', 'manual'],
+  ['首页在 375px 下没有横向滚动', 'command `node test.mjs`'],
+  ['构建命令退出码为 0', 'command `pnpm build`'],
+  ['README 含「## 安装」一节', 'file `README.md` 断言: 含 "## 安装"'],
+  ['测试全部通过', 'command `pnpm test`'],
+]
 
-const parsed = parseTask(good)
-console.log('新建清单 confirmed =', parsed.frontmatter.confirmed, '| isPlanConfirmed =', isPlanConfirmed(parsed))
-const confirmed = confirmPlan(good)
-const parsedConfirmed = parseTask(confirmed.markdown)
-console.log('确认后 confirmed =', parsedConfirmed.frontmatter.confirmed, '| isPlanConfirmed =', isPlanConfirmed(parsedConfirmed), '| changed =', confirmed.changed)
-
-const legacy = parseTask('# 目标\n\n## 验收项\n- [x] A1 老清单条目没有 confirmed 行 | 证据: command `echo 1`')
-console.log('老清单（无 confirmed 行）isPlanConfirmed =', isPlanConfirmed(legacy))
+for (const [text, evidence] of cases) {
+  const md = skeleton({ slug: 't', created: 'x', items: [{ id: 'A1', text, id2: 1, evidence }] })
+  const quality = checkPlanQuality(parseTask(md))
+  const label = quality.ok ? '合格' : '不合格'
+  const detail = quality.ok
+    ? (quality.warnings.map((w) => w.message).join('；') || '')
+    : quality.blocking.map((b) => b.message).join('；')
+  console.log(`${label.padEnd(3)} | ${text.padEnd(26)} | ${detail}`)
+}
 
 console.log('')
-console.log('质量检查（合格清单）:', JSON.stringify({ ok: checkPlanQuality(parsed).ok, summary: checkPlanQuality(parsed).summary }))
-
 const weak = parseTask(skeleton({
   slug: 'w',
   created: 'x',
   items: [
-    { id: 'A1', text: '有入口', evidence: 'command ``' },
-    { id: 'A2', text: '[待补充：可判定真假的句子]', evidence: 'command `echo TODO`' },
+    { id: 'A1', text: '页面流畅就行', evidence: 'manual' },
+    { id: 'A2', text: '首页在 375px 下没有横向滚动', evidence: 'command `node test.mjs`' },
   ],
 }))
-const quality = checkPlanQuality(weak)
-console.log('质量检查（松清单）: ok =', quality.ok, '| blocking =', quality.blocking.map((i) => `${i.id}:${i.code}`).join(', '))
-console.log('  blockedIds =', quality.blockedIds)
-const gated = applyQualityGates([{ id: 'A1', verdict: 'pass' }, { id: 'A2', verdict: 'pass' }], quality)
-console.log('  套到判定上:', gated.results.map((r) => `${r.id}=${r.verdict}${r.qualityIssue ? '(质量)' : ''}`).join(', '))
+const gated = applyQualityGates([{ id: 'A1', verdict: 'pass' }, { id: 'A2', verdict: 'pass' }], checkPlanQuality(weak))
+console.log('降级结果:', gated.results.map((r) => `${r.id}=${r.verdict}`).join(', '))
+
+// 确认状态
+const md = skeleton({
+  slug: 't',
+  created: 'x',
+  session: 's1',
+  items: [{ id: 'A1', text: '首页在 375px 下没有横向滚动', evidence: 'command `node test.mjs`' }],
+})
+const parsed = parseTask(md)
+console.log('新建清单 confirmed =', parsed.frontmatter.confirmed, '| isPlanConfirmed =', isPlanConfirmed(parsed))
+const confirmed = confirmPlan(md)
+console.log('确认后 isPlanConfirmed =', isPlanConfirmed(parseTask(confirmed.markdown)))
+console.log('老清单无 confirmed 行 isPlanConfirmed =', isPlanConfirmed(parseTask('# 目标\n\n## 验收项\n- [x] A1 老清单条目 | 证据: command `echo 1`')))
