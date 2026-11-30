@@ -4,6 +4,7 @@ created: 2026-11-29T13:27:06.569Z
 status: closed
 ambiguity: 15
 session: session-c68ebb69-1a38-4a93-afd6-9d26a2664885
+confirmed: true
 ---
 
 # 目标
