@@ -1,0 +1,221 @@
+{
+  "version": 1,
+  "width": 1920,
+  "height": 1080,
+  "fps": 30,
+  "durationInFrames": 1800,
+  "shots": [
+    {
+      "id": "shot-1",
+      "file": "scene-0.tsx",
+      "startFrame": 0,
+      "durationFrames": 600,
+      "recipeId": "scene",
+      "referenceIds": []
+    },
+    {
+      "id": "shot-2",
+      "file": "scene-1.tsx",
+      "startFrame": 600,
+      "durationFrames": 600,
+      "recipeId": "scene",
+      "referenceIds": []
+    },
+    {
+      "id": "shot-3",
+      "file": "scene-2.tsx",
+      "startFrame": 1200,
+      "durationFrames": 600,
+      "recipeId": "scene",
+      "referenceIds": []
+    }
+  ],
+  "style": {
+    "slug": "19-paperclip",
+    "name": "粗描边贴纸科普",
+    "commit": "49052d80bfaf9fa8412cc9710530e5e95a3b8d8c",
+    "palette": {
+      "page": "#1D2731",
+      "surface": "#E9EEF2",
+      "field": "#F7F9FB",
+      "text": "#25313D",
+      "muted": "#8C9AA8",
+      "accent": "#FF5A36",
+      "border": "#CDD6DE"
+    },
+    "fonts": {
+      "display": "\"Inter\",\"Noto Sans SC\",sans-serif",
+      "text": "\"Inter\",\"Noto Sans SC\",sans-serif",
+      "mono": "\"JetBrains Mono\",monospace"
+    },
+    "rhythm": {
+      "bpm": 120,
+      "fps": 30,
+      "duration": 10,
+      "aspect": "16:9",
+      "cutFrames": 15
+    },
+    "signature": [
+      "世界是一块 2400×5900 的手机屏，#E9EEF2 底 + 48px 网点",
+      "没有切镜：16 个相机关键帧，z 从 1.06 压到 0.2",
+      "所有素材白描边 10px（长边的 2.3%），paint-order: stroke",
+      "章节头 = 20×20 橙方块 + 中文 30px + Inter 大写 .18em",
+      "只有 #25313D 墨 + #FF5A36 一个强调色，没有渐变填充"
+    ],
+    "engine": "canvas2d",
+    "engines": [
+      "canvas2d"
+    ],
+    "engineNote": "Canvas2D 粗描边小人：手写感靠逐帧画路径，不是字体排版。",
+    "engineFiles": [
+      "demos/19-paperclip/index.html"
+    ],
+    "motion": {
+      "motionBlur": {
+        "samples": 1,
+        "shutter": 0.5
+      },
+      "transitions": "cut",
+      "impact": false,
+      "camera": true,
+      "grain": {
+        "size": null
+      },
+      "secondary": [],
+      "feather": false,
+      "files": [
+        "demos/19-paperclip/index.html"
+      ]
+    }
+  },
+  "audio": [
+    {
+      "id": "voice-1",
+      "file": "voice/line-1.mp3",
+      "role": "voice",
+      "from": 20,
+      "durationInFrames": 102,
+      "gainDb": 0,
+      "fadeIn": 4,
+      "fadeOut": 6,
+      "duck": false,
+      "loop": false,
+      "trimStart": 0
+    },
+    {
+      "id": "voice-2",
+      "file": "voice/line-2.mp3",
+      "role": "voice",
+      "from": 300,
+      "durationInFrames": 230,
+      "gainDb": 0,
+      "fadeIn": 4,
+      "fadeOut": 6,
+      "duck": false,
+      "loop": false,
+      "trimStart": 0
+    },
+    {
+      "id": "voice-3",
+      "file": "voice/line-3.mp3",
+      "role": "voice",
+      "from": 620,
+      "durationInFrames": 193,
+      "gainDb": 0,
+      "fadeIn": 4,
+      "fadeOut": 6,
+      "duck": false,
+      "loop": false,
+      "trimStart": 0
+    },
+    {
+      "id": "voice-4",
+      "file": "voice/line-4.mp3",
+      "role": "voice",
+      "from": 900,
+      "durationInFrames": 161,
+      "gainDb": 0,
+      "fadeIn": 4,
+      "fadeOut": 6,
+      "duck": false,
+      "loop": false,
+      "trimStart": 0
+    },
+    {
+      "id": "voice-5",
+      "file": "voice/line-5.mp3",
+      "role": "voice",
+      "from": 1220,
+      "durationInFrames": 124,
+      "gainDb": 0,
+      "fadeIn": 4,
+      "fadeOut": 6,
+      "duck": false,
+      "loop": false,
+      "trimStart": 0
+    },
+    {
+      "id": "voice-6",
+      "file": "voice/line-6.mp3",
+      "role": "voice",
+      "from": 1460,
+      "durationInFrames": 179,
+      "gainDb": 0,
+      "fadeIn": 4,
+      "fadeOut": 6,
+      "duck": false,
+      "loop": false,
+      "trimStart": 0
+    },
+    {
+      "id": "bgm",
+      "file": "sfx/fs-752441.mp3",
+      "role": "bgm",
+      "from": 0,
+      "durationInFrames": 1800,
+      "gainDb": -12,
+      "fadeIn": 20,
+      "fadeOut": 30,
+      "duck": true,
+      "loop": false,
+      "trimStart": 0
+    }
+  ],
+  "subtitles": [
+    {
+      "startFrame": 40,
+      "endFrame": 128,
+      "text": "AI 说「做完了」，可你手里没有证据。"
+    },
+    {
+      "startFrame": 150,
+      "endFrame": 290,
+      "text": "交账：给 DeepSeek Harness 的任务插件。"
+    },
+    {
+      "startFrame": 300,
+      "endFrame": 470,
+      "text": "三个机制：先核事实、含糊度打分、收工对账。"
+    },
+    {
+      "startFrame": 610,
+      "endFrame": 790,
+      "text": "这轮更新：不烦你、不串台、改不了清单。"
+    },
+    {
+      "startFrame": 900,
+      "endFrame": 1080,
+      "text": "91 项自检 · 36 项审计 · 17 个冒烟场景。"
+    },
+    {
+      "startFrame": 1230,
+      "endFrame": 1420,
+      "text": "少一次「它说做完了，你心里没底」。"
+    },
+    {
+      "startFrame": 1480,
+      "endFrame": 1700,
+      "text": "去 GitHub 点个 star，就是最实在的支持。"
+    }
+  ]
+}

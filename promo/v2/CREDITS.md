@@ -1,33 +1,42 @@
-# 交账 v2 宣传片 · 素材与许可
+# 交账 v2 宣传片
 
-## 画面
+## 成片
 
-- 8 页画面由 **DrawAI 画布（draw 插件）** 绘制：`jiaozhang-film.drawio` 的 8 个页面，每页 1920×1080；
-- 用 `diagram_export`（draw 插件宿主侧渲染）逐页导出 PNG 到 `frames/frame-0X.png`；
-- `assemble.cjs` 用 ffmpeg 拼成 MP4（每页 5s，30fps，h264+aac）。
-- 全部为排版/文字/形状，无第三方照片或插图。
+| 文件 | 说明 |
+|---|---|
+| `jiaozhang-v2-film-1080p.mp4` | 1920×1080 / 30fps / h264+aac / 60.1s / 4.8MB / −14.1 LUFS |
+| `jiaozhang-v2.drawai` | 画布源文件，节点 `n2` 已回填成片，可点播放 |
+| `jiaozhang-v2.drawai.media/clip-1/` | 画布用的 clip（`source.mp4` + 海报） |
+| `src/` | 可复现的场景源码：`scene-0/1/2.tsx`、`components/paint.ts`、`timeline.json` |
 
-## 音频
+校验：`ffprobe` 分辨率/帧率/时长如上，`ffmpeg -i … -f null -` 完整解码退出码 0；
+响度混音前 −21.3 LUFS / −6.7 dBFS → 混音后 **−14.1 LUFS / −1.9 dBFS**。
 
-| 用途 | 素材 | 作者 | 许可 | 来源 |
-|---|---|---|---|---|
-| BGM | Technology Corporate (loop ver.2) | AudioCoffee | CC BY-NC 4.0 | https://freesound.org/people/AudioCoffee/sounds/752441/ |
-| 转场 | `assets/builtin/whoosh.wav` | DSH DrawAI 插件内置 | 随插件分发 | 工程自带 |
-| 收尾 | `assets/builtin/impact.wav` | DSH DrawAI 插件内置 | 随插件分发 | 工程自带 |
+## 做法（与旧片 `promo/交账-B站宣传片-1080p51s.mp4` 同一套）
 
-BGM 是 **CC BY-NC 4.0（署名 · 非商业性使用）**：这支片子是免费 MIT 插件的非商业宣传，
-符合非商业使用；**发布时必须在简介里署名 AudioCoffee 并附上面那条 freesound 链接**。
-若将来要商业投放（带付费产品/投流），必须换掉这条 BGM。
+1. 画布 `jiaozhang-v2.drawai` 的节点 `n2` 建 DrawAI motion 工程，3 段 × 600 帧；
+2. 场景用 **Canvas2D 逐帧绘制**（`src/components/paint.ts`）：舞台径向渐变、米白纸面 + 48px 网点、
+   顶部橙色进度条、烧进画面的字幕条、颗粒 + 暗角 —— 老片的画法，不依赖 DOM 子元素；
+3. 旁白：edge-tts `zh-CN-XiaoxiaoNeural`（+18%）6 句，写进 `timeline.json` 的 voice 轨；
+4. BGM：同旧片曲目，−12dB 铺满全片，旁白区间自动避让；
+5. `motion_render` 整片渲染（Chrome/Remotion 真逐帧），自动响度归一；
+6. `motion_render apply` 把成片回填到节点 `n2`。
 
-## 响度
+## 素材与许可
 
-成片 `ffmpeg volumedetect`：mean −19.7 dB / max −4.0 dB（旧片为 −17.7 / −1.9，量级一致）。
-BGM 在 −7 dB 混入，转场 whoosh 在 −6 dB，收尾 impact 在 −4 dB，末端 `alimiter` 限到 0.95。
+| 用途 | 素材 | 作者 | 许可 |
+|---|---|---|---|
+| BGM | Technology Corporate (loop ver.2) | AudioCoffee | CC BY-NC 4.0 · https://freesound.org/people/AudioCoffee/sounds/752441/ |
+| 旁白 | 合成语音 zh-CN-XiaoxiaoNeural | Microsoft Edge TTS | 合成输出 |
+| 画面 | 全部 Canvas2D 逐帧绘制 | 本工程 | 随仓库 |
+
+**发布时须在简介署名 AudioCoffee 并附上面那条 freesound 链接**；商业投放须换 BGM。
 
 ## 复现
 
 ```bash
-node make-film-canvas.cjs   # 生成 8 页画布 jiaozhang-film.drawio
-# 用 draw 插件 diagram_export 逐页导出 frames/frame-0X.png（page 0..7）
-node assemble.cjs           # 合成有声成片 jiaozhang-v2-draw-1080p.mp4
+# 1) 把 src/ 里的文件放回 motion 工程（画布 n2 对应目录）
+#    scene-*.tsx → 工程根；components/paint.ts → 工程 components/；timeline.json → 工程根
+# 2) 改内容后重新渲染
+#    motion_render {action:"start", nodeId:"n2"} → status → apply
 ```
