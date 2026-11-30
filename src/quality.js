@@ -42,7 +42,7 @@ const BLOCKING = new Set([
  * 数字+单位 / 引号里的字面量 / 文件路径 / 比较词。
  * 没有锚点的验收句（「页面流畅就行」「体验好一点」）就是典型的「看似合格但很松」。
  */
-const RE_ANCHOR = /(\d+\s*(px|ms|s|秒|个|条|次|行|%|倍|元|字|kb|mb)|\d{2,}|"[^"]+"|「[^」]+」|'[^']+'|[\w-]+\.(?:md|json|js|mjs|cjs|ts|tsx|jsx|py|html|css|yml|yaml|txt|png|jpg|svg)\b|[/\\][\w.-]+[/\\]|含|包含|不少于|不超过|等于|退出码|返回|存在|没有|不为|不出现|>=|<=|==|===)/iu
+const RE_ANCHOR = /(\d+\s*(px|ms|s|秒|个|条|次|行|项|处|篇|段|张|页|层|%|倍|元|字|kb|mb)|\d{2,}|"[^"]+"|「[^」]+」|'[^']+'|[\w-]+\.(?:md|json|js|mjs|cjs|ts|tsx|jsx|py|html|css|yml|yaml|txt|png|jpg|svg)\b|[/\\][\w.-]+[/\\]|含|包含|不少于|不超过|等于|退出码|返回|存在|没有|不为|不出现|>=|<=|==|===)/iu
 
 function hasAnchor(text) {
   return RE_ANCHOR.test(String(text ?? ''))

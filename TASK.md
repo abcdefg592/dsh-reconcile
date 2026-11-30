@@ -17,6 +17,6 @@ confirmed: true
 
 ## 验收项
 - [x] A1 离线自检全绿（含本轮新增用例） | 证据: command `node test/selfcheck.mjs`
-- [x] A2 客户端冒烟全过 | 证据: command `node test/client-smoke.mjs`
-- [x] A3 审计脚本全过：对账回写不丢清单属主、LRU 不误驱逐活跃会话、工具描述与规则一致、提问被取消不崩 | 证据: command `node test/audit.mjs`
-- [x] A4 乱码信号与维度提问验收不回归 | 证据: command `node test/acceptance-intake.mjs`
+- [x] A2 客户端冒烟 17 个场景全部通过 | 证据: command `node test/client-smoke.mjs`
+- [x] A3 审计脚本 36 项全部通过：对账回写不丢清单属主、LRU 不误驱逐活跃会话、工具描述与规则一致、提问被取消不崩 | 证据: command `node test/audit.mjs`
+- [x] A4 乱码信号 3 项与维度提问 8 项验收不回归 | 证据: command `node test/acceptance-intake.mjs`
