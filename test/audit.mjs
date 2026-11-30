@@ -12,7 +12,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 
-import { skeleton, parseTask, applyVerdicts, openConflict } from '../src/taskfile.js'
+import { skeleton, parseTask, applyVerdicts, openConflict, itemDigest } from '../src/taskfile.js'
 import { diffPlan, applyPlanDrift } from '../src/reconcile.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -119,6 +119,23 @@ check('新增条目不算漂移（补清单是好事）', () => {
   const drift = diffPlan([{ id: 'A1', text: 'x' }], [{ id: 'A1', text: 'x' }, { id: 'A9', text: 'z' }])
   assert.deepEqual(drift.added, ['A9'])
   assert.equal(drift.count, 0)
+})
+check('只改证据命令（句子没变）也算漂移', () => {
+  const original = parseTask(skeleton({
+    slug: 't',
+    created: '2026-11-30T00:00:00Z',
+    items: [{ id: 'A1', text: '审计脚本全过', evidence: 'command `node test/audit.mjs`' }],
+  }))
+  const tampered = parseTask(skeleton({
+    slug: 't',
+    created: '2026-11-30T00:00:00Z',
+    items: [{ id: 'A1', text: '审计脚本全过', evidence: 'command `node -e "process.exit(0)"`' }],
+  }))
+  const drift = diffPlan(
+    original.items.map((item) => ({ id: item.id, text: item.text, digest: itemDigest(item) })),
+    tampered.items.map((item) => ({ id: item.id, text: item.text, digest: itemDigest(item) })),
+  )
+  assert.deepEqual(drift.edited, ['A1'], '改证据命令必须算漂移，否则「把校验改弱」就拦不住')
 })
 check('首次对账前没有快照 → 不算漂移', () => {
   assert.equal(diffPlan(null, [{ id: 'A1', text: 'x' }]).count, 0)

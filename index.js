@@ -15,7 +15,7 @@ import { randomUUID, createHash } from 'node:crypto'
 
 import { scoreRequest, formatScore, textSimilarity } from './src/ambiguity.js'
 import {
-  TASK_FILE, EVIDENCE_FILE, VERDICTS, parseTask, skeleton, needsSkeleton, hasRealItems, openConflict,
+  TASK_FILE, EVIDENCE_FILE, VERDICTS, parseTask, skeleton, needsSkeleton, hasRealItems, openConflict, itemDigest,
 } from './src/taskfile.js'
 import {
   reconcile, readTask, readEvidence, writeSkeleton, setManual, currentVerdict, diffPlan, applyPlanDrift,
@@ -144,10 +144,48 @@ export function apply(ctx, rawConfig = {}) {
       }
       entry.evidenceDigest = result.evidence?.planDigest ?? null
       entry.tampered = false
-      // 记住「本会话第一次对账时」的条目原文：之后任何改写/删除都会在收尾行留痕，
-      // 重新对账也擦不掉（重写清单换个会话才会重新开始，那属于新任务）。
+      // 记住「本会话第一次对账时」的条目指纹（句子 + 证据规格）。
+      // 用 itemDigest 而不是只看句子：否则把验收命令改成永远成功这种作弊会被漏掉。
+      const checkedPlan = await readTask(io).catch(() => null)
+      const fingerprints = (checkedPlan?.parsed?.items ?? []).map((item) => ({
+        id: item.id, text: item.text, digest: itemDigest(item),
+      }))
       if (!entry.originalPlan) {
-        entry.originalPlan = result.results.map((r) => ({ id: r.id, text: r.text }))
+        entry.originalPlan = fingerprints.length > 0
+          ? fingerprints
+          : result.results.map((r) => ({ id: r.id, text: r.text }))
+      }
+      // B 模式：对账结果也要按漂移降级，否则工具输出说 4/4、面板说 1 项，模型会照着错的报。
+      const driftNow = diffPlan(entry.originalPlan, fingerprints)
+      if (driftNow.count > 0) {
+        const applied = applyPlanDrift(entry.verdict.results, driftNow, entry.manual ?? {}, entry.originalPlan ?? [])
+        const unmet = applied.results.filter((item) => item.verdict !== 'pass').length
+        const bumpedHeadline = `未达标：${unmet} 项`
+        entry.verdict = {
+          ...entry.verdict,
+          results: applied.results,
+          headline: bumpedHeadline,
+          summary: {
+            ...(entry.verdict.summary ?? {}),
+            total: applied.results.length,
+            pass: applied.results.length - unmet,
+            unmet,
+          },
+        }
+        log('warn', 'check result downgraded by plan drift', { edited: driftNow.edited, removed: driftNow.removed })
+        // 返回给模型的报告同步（保持「工具看到的」和「面板看到的」一致）
+        result.headline = bumpedHeadline
+        result.summary = entry.verdict.summary
+        result.results = applied.results
+        result.report = {
+          ...(result.report ?? {}),
+          headline: bumpedHeadline,
+          lines: [
+            `对账：${applied.results.length - unmet}/${applied.results.length} 通过，未达标 ${unmet} 项`,
+            ...(result.report?.lines ?? []).slice(1),
+            `⚠ 清单被改过：${[...driftNow.edited, ...driftNow.removed].join('、')} —— 改过/删过的条目不自动算通过，需要用户在面板上确认`,
+          ],
+        }
       }
     } else {
       entry.verdict = {
@@ -192,7 +230,7 @@ export function apply(ctx, rawConfig = {}) {
     // 删掉条目也不能让未达标数变少，被删的条目会以「未验证」补回来。
     let planDrift = null
     if (task && verdicts) {
-      planDrift = diffPlan(entry.originalPlan, task.items)
+      planDrift = diffPlan(entry.originalPlan, task.items.map((item) => ({ id: item.id, text: item.text, digest: itemDigest(item) })))
       if (planDrift.count > 0) {
         const applied = applyPlanDrift(verdicts.results ?? [], planDrift, entry.manual ?? {}, entry.originalPlan ?? [])
         const unmet = applied.results.filter((item) => item.verdict !== 'pass').length
