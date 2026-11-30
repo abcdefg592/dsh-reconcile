@@ -152,6 +152,12 @@ const CASES = [
   { name: 'ReconcileTail/有清单但本会话没用过（应不渲染）', slot: 'conversation.chat.turnTail', draft: '', seed: [{ ...taskState, mine: false, touched: false }], expectNull: true },
   { name: 'ReconcileTail/同工作区另一个会话的清单（应不渲染）', slot: 'conversation.chat.turnTail', draft: '', seed: [{ ...taskState, mine: false, touched: true, taskSession: 'session-other' }], expectNull: true },
   { name: 'ReconcileTail/清单前置区 session 就是本会话（应渲染）', slot: 'conversation.chat.turnTail', draft: '', seed: [{ ...taskState, mine: false, touched: false, taskSession: 'session-smoke' }] },
+  {
+    name: 'ReconcileTail/清单被改过（异常提示不崩）',
+    slot: 'conversation.chat.turnTail',
+    draft: '',
+    seed: [{ ...taskState, planDrift: { edited: ['A2'], removed: ['A3'], added: [], count: 2 } }],
+  },
   { name: 'ReconcileTail/读取失败', slot: 'conversation.chat.turnTail', draft: '', seed: [undefined, false, false, 'not found'] },
 ]
 

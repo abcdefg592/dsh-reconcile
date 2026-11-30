@@ -18,7 +18,7 @@ import {
   TASK_FILE, EVIDENCE_FILE, VERDICTS, parseTask, skeleton, needsSkeleton, hasRealItems, openConflict,
 } from './src/taskfile.js'
 import {
-  reconcile, readTask, readEvidence, writeSkeleton, setManual, currentVerdict,
+  reconcile, readTask, readEvidence, writeSkeleton, setManual, currentVerdict, diffPlan,
 } from './src/reconcile.js'
 import {
   collectFacts, rankCandidates, buildQuestion, formatCandidates,
@@ -144,6 +144,11 @@ export function apply(ctx, rawConfig = {}) {
       }
       entry.evidenceDigest = result.evidence?.planDigest ?? null
       entry.tampered = false
+      // 记住「本会话第一次对账时」的条目原文：之后任何改写/删除都会在收尾行留痕，
+      // 重新对账也擦不掉（重写清单换个会话才会重新开始，那属于新任务）。
+      if (!entry.originalPlan) {
+        entry.originalPlan = result.results.map((r) => ({ id: r.id, text: r.text }))
+      }
     } else {
       entry.verdict = {
         ok: false,
@@ -229,6 +234,8 @@ export function apply(ctx, rawConfig = {}) {
       mine: Boolean(entry.mine),
       taskSession: task?.frontmatter?.session ? String(task.frontmatter.session) : null,
       tampered: Boolean(entry.tampered),
+      // 清单漂移：首次对账时 vs 现在。非零表示验收条目被改过/删过（重新对账也擦不掉这条痕迹）
+      planDrift: task ? diffPlan(entry.originalPlan, task.items) : null,
       band: task ? 'task' : (entry.score?.band ?? 'none'),
     }
   }

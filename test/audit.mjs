@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 
 import { skeleton, parseTask, applyVerdicts, openConflict } from '../src/taskfile.js'
+import { diffPlan } from '../src/reconcile.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const indexSource = readFileSync(path.join(here, '..', 'index.js'), 'utf8')
@@ -96,6 +97,31 @@ check('present 不再被写操作 gate 拦截（它不是文件写）', () => {
   const block = /const WRITE_TOOLS = new Set\(\[([\s\S]*?)\]\)/u.exec(indexSource)
   assert.ok(block, '找不到 WRITE_TOOLS')
   assert.ok(!/'present'/.test(block[1]), "WRITE_TOOLS 里不该有 'present'")
+})
+
+/* ---------------------- 清单漂移（改清单留痕） ---------------------- */
+console.log('清单漂移：')
+check('原文没变 → 无漂移', () => {
+  const drift = diffPlan([{ id: 'A1', text: 'x' }], [{ id: 'A1', text: 'x' }])
+  assert.equal(drift.count, 0)
+})
+check('改软某条 → 记 edited', () => {
+  const drift = diffPlan([{ id: 'A1', text: '首页无横向滚动' }], [{ id: 'A1', text: '首页有入口' }])
+  assert.deepEqual(drift.edited, ['A1'])
+  assert.equal(drift.count, 1)
+})
+check('删掉某条 → 记 removed', () => {
+  const drift = diffPlan([{ id: 'A1', text: 'x' }, { id: 'A2', text: 'y' }], [{ id: 'A1', text: 'x' }])
+  assert.deepEqual(drift.removed, ['A2'])
+  assert.equal(drift.count, 1)
+})
+check('新增条目不算漂移（补清单是好事）', () => {
+  const drift = diffPlan([{ id: 'A1', text: 'x' }], [{ id: 'A1', text: 'x' }, { id: 'A9', text: 'z' }])
+  assert.deepEqual(drift.added, ['A9'])
+  assert.equal(drift.count, 0)
+})
+check('首次对账前没有快照 → 不算漂移', () => {
+  assert.equal(diffPlan(null, [{ id: 'A1', text: 'x' }]).count, 0)
 })
 
 /* -------------------------- 反骚扰护栏 -------------------------- */

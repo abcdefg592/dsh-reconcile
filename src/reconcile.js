@@ -127,6 +127,31 @@ export function currentVerdict(parsed, evidence, memory) {
   }
 }
 
+/**
+ * 清单漂移：把「本会话第一次对账时的清单」和「现在的清单」比一遍。
+ *
+ * 为什么需要它：模型完全可以先把某条验收改软、再自己调一次 check 拿到绿。
+ * 插件拦不住（TASK.md 就是模型能写的文件），但可以让**这件事留下痕迹**：
+ * 一旦某条原文被改/被删，收尾行就一直带着「清单被改过」，重新对账也擦不掉。
+ *
+ * @param {Array<{id: string, text: string}>|null} original 首次对账时的条目快照
+ * @param {Array<{id: string, text: string}>} current 当前清单条目
+ * @returns {{edited: string[], removed: string[], added: string[], count: number}}
+ */
+export function diffPlan(original, current) {
+  const before = new Map((original ?? []).map((item) => [String(item.id), String(item.text ?? '').trim()]))
+  const now = new Map((current ?? []).map((item) => [String(item.id), String(item.text ?? '').trim()]))
+  const edited = []
+  const removed = []
+  const added = []
+  for (const [id, text] of now) {
+    if (!before.has(id)) added.push(id)
+    else if (before.get(id) !== text) edited.push(id)
+  }
+  for (const id of before.keys()) if (!now.has(id)) removed.push(id)
+  return { edited, removed, added, count: edited.length + removed.length }
+}
+
 export function reportFromVerdicts(verdicts) {
   const list = Object.values(verdicts).map((v) => ({
     id: v.id,

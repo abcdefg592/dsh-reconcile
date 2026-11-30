@@ -221,6 +221,7 @@ function formatScore(result) {
       stale: '清单已变更，需重新对账',
       scoreLabel: '含糊度',
       scoreFailed: '评分请求失败',
+      planEdited: '⚠ 清单被改过',
       stateFailed: '读取对账状态失败',
       bandNone: '不打断',
       hintAsk: '帮我问清楚',
@@ -259,6 +260,7 @@ function formatScore(result) {
       stale: 'The ledger changed; re-check required',
       scoreLabel: 'Ambiguity',
       scoreFailed: 'scoring request failed',
+      planEdited: '⚠ plan edited',
       stateFailed: 'could not read reconciliation state',
       bandNone: 'no interruption',
       hintAsk: 'Help me clarify',
@@ -562,6 +564,13 @@ function formatScore(result) {
             ? h('span', { style: S.badge }, `${t('ledgerPrefix')}：${passed}/${total} ${t('pass')}`)
             : null,
           verdict?.stale ? h('span', { style: S.dangerBadge }, t('stale')) : null,
+          // 清单漂移：首次对账后被改过/删过。重新对账擦不掉这条痕迹。
+          state.planDrift && state.planDrift.count > 0
+            ? h('span', {
+              style: S.dangerBadge,
+              title: `改过：${(state.planDrift.edited ?? []).join('、') || '无'}；删除：${(state.planDrift.removed ?? []).join('、') || '无'}`,
+            }, `${t('planEdited')} ${[...(state.planDrift.edited ?? []), ...(state.planDrift.removed ?? [])].join(',')}`)
+            : null,
           state.tampered ? h('span', { style: S.dangerBadge }, 'evidence.json 被外部改过，已忽略') : null,
         ),
         !task
