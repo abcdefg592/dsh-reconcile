@@ -157,6 +157,17 @@ export function diffPlan(original, current) {
 }
 
 /**
+ * 人工确认判定：内存里既可能是字符串 'pass'（测试/简化写入），
+ * 也可能是 /manual 路由存的 decision 对象 `{verdict:'pass', by, at}`。
+ * 只认其中一种会导致「点了确认却还是未验证」——这是曾经的真 bug。
+ */
+export function isManualPass(manual, id) {
+  const entry = manual?.[id]
+  if (entry === 'pass') return true
+  return Boolean(entry && typeof entry === 'object' && entry.verdict === 'pass')
+}
+
+/**
  * B 模式：清单被改过/删过之后，那些条目**一律降级成未验证**，直到用户手工确认。
  *
  * 动机：模型可以先把某条验收改软（或直接删掉），再自己调一次 check 拿到绿。
@@ -177,7 +188,7 @@ export function applyPlanDrift(results, drift, manual = {}, originalPlan = []) {
   }
   const edited = new Set(drift.edited ?? [])
   const removed = new Set(drift.removed ?? [])
-  const confirmed = (id) => manual?.[id] === 'pass'
+  const confirmed = (id) => isManualPass(manual, id)
 
   for (const item of list) {
     if (!edited.has(item.id) || confirmed(item.id)) continue

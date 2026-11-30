@@ -102,6 +102,31 @@ check('present 不再被写操作 gate 拦截（它不是文件写）', () => {
 
 /* ---------------------- 清单漂移（改清单留痕） ---------------------- */
 console.log('清单漂移：')
+check('确认记忆是 decision 对象时也要算确认（真 bug 回归）', () => {
+  const applied = applyPlanDrift(
+    [{ id: 'A1', text: 'x', verdict: 'pass' }],
+    { edited: ['A1'], removed: [], added: [], count: 1 },
+    { A1: { verdict: 'pass', by: 'user', at: 't' } },
+    [{ id: 'A1', text: 'x' }],
+  )
+  assert.equal(applied.results[0].verdict, 'pass', '点了确认却被降级 = 确认通道失效')
+  assert.equal(applied.changed, false)
+})
+check('确认记忆是字符串 pass 时兼容', () => {
+  const applied = applyPlanDrift(
+    [{ id: 'A1', text: 'x', verdict: 'pass' }],
+    { edited: ['A1'], removed: [], added: [], count: 1 },
+    { A1: 'pass' },
+    [{ id: 'A1', text: 'x' }],
+  )
+  assert.equal(applied.results[0].verdict, 'pass')
+})
+check('读不到清单时不把现有判定全降级', () => {
+  assert.match(indexSource, /if \(!parsed\) \{/, '缺少 parsed 空值护栏（IO 抖动会让全部条目变未验证）')
+})
+
+/* ---------------------- 清单漂移明细 ---------------------- */
+console.log('清单漂移：')
 check('原文没变 → 无漂移', () => {
   const drift = diffPlan([{ id: 'A1', text: 'x' }], [{ id: 'A1', text: 'x' }])
   assert.equal(drift.count, 0)

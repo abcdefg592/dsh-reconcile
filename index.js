@@ -608,7 +608,7 @@ export function apply(ctx, rawConfig = {}) {
       text: [
         '## 交账（dsh-reconcile）',
         '1) 用户用了指代词（那个页面 / 上次那份数据 / 老样子 / 同上）时，**先调 probe_intent action=probe** 拿到带证据的候选，再 **action=ask** 带候选问；禁止凭印象猜目标，也不要先问「你指哪个」。',
-        '2) 写操作（改/加/删/重构/迁移）且目标或验收标准说不清时，先用 reconcile action=open 把 TASK.md 建起来（目标 + 关键约束 + 3~7 条可判定真假的验收项，每条带证据规格 command/file/manual）。空清单不算开始。',
+        '2) 写操作（改/加/删/重构/迁移）且目标或验收标准说不清时，先用 reconcile action=open 把 TASK.md 建起来（目标 + 关键约束 + 3~7 条可判定真假的验收项，每条带证据规格 command/file/manual）。空清单不算开始。**建完清单要告诉用户在面板上点「确认清单」**：新清单默认待确认，你确认不了（工具里没有这个动作），未确认时整份清单都记未验证。',
         '3) **只有当当前工作区存在 TASK.md（这次任务有验收清单）时，收工前才调 reconcile action=check**。判定只有「通过 / 未通过 / 未验证」三种，以插件跑出来的为准；你自己写的「已完成」不算数，也不要去改 TASK.evidence.json（会被覆盖）。',
         '4) **不要自己写「未达标：N 项」这一行**。它由插件在答复之外的收尾行渲染（有清单的会话里你能看到），模型再写一遍只是重复。有未通过/未验证项时，直接在正文里说清是哪几项、为什么没过即可；也不要试图用别的话术冒充这个结论。',
         '5) 证据要可追溯：文件写 `路径:行号`，命令写命令本身 + 退出码。不要写「已验证」。',
@@ -795,6 +795,22 @@ export function apply(ctx, rawConfig = {}) {
    *  3. 确认：新清单要用户点一次「确认清单」才计分
    */
   const applyGates = (entry, results, parsed, manual = entry?.manual ?? {}) => {
+    // 读不到 TASK.md（瞬时 IO 失败）时不能当「清单为空」处理：
+    // 否则质量检查会判 0 条 + 漂移会判「全部被删」，把好好的结果全降级成未验证。
+    if (!parsed) {
+      const list = Array.isArray(results) ? results : []
+      const unmet = list.filter((item) => item.verdict !== 'pass').length
+      return {
+        results: list,
+        drift: { edited: [], removed: [], added: [], count: 0 },
+        quality: null,
+        confirmed: true,
+        downgraded: [],
+        changed: false,
+        headline: `未达标：${unmet} 项`,
+        summary: { total: list.length, pass: list.length - unmet, unmet },
+      }
+    }
     const fingerprints = (parsed?.items ?? []).map((item) => ({
       id: item.id, text: item.text, digest: itemDigest(item),
     }))
