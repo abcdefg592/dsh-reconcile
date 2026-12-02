@@ -119,7 +119,9 @@ export function rankCandidates(request, facts) {
     add(item.path, points, `按修改时间排第 ${index + 1}（${humanAgo(item.mtimeMs, facts.now)}）`, 'mtime')
   })
   // 会话引用只统计用户原话（助手自己的工具调用不该抬高候选权重），所以权重压一档。
+  // 另外必须真的存在：聊天里顺手打出的文件名/网址不算「用户指过这个文件」。
   for (const item of facts.sessionPaths ?? []) {
+    if (item.exists === false) continue
     add(item.path, item.count >= 2 ? 4 : 2, `本会话被引用过 ${item.count} 次`, 'session')
   }
   // 命中页面目录/路由表只是弱证据：它说明「这是页面」，不说明「就是这一个」。
@@ -143,8 +145,10 @@ export function rankCandidates(request, facts) {
     if (entry.evidence.length === 0) continue
     // 相关性门槛（这条以前漏了，导致「最近改过的三个文件」被当成候选）：
     // 「最近改过 / 最近提交」只能说明它新，不能说明它就是用户说的那个东西。
-    // 必须有真正的相关性证据：请求字面命中（affinity > 0），或本会话里用户确实引用过它。
-    const relevant = affinity > 0 || entry.sources.has('session')
+    // 必须有真正的相关性证据：请求字面命中（affinity > 0），或本会话里用户确实引用过、且该路径真实存在。
+    const sessionHit = entry.sources.has('session') && [...(facts.sessionPaths ?? [])]
+      .some((item) => item.exists !== false && String(item.path).replace(/\\/gu, '/') === entry.path)
+    const relevant = affinity > 0 || sessionHit
     if (!relevant) continue
     const total = entry.score + affinity
     if (total <= 0) continue
@@ -219,9 +223,24 @@ export async function collectFacts(io) {
     gitRecent: [],
     gitStatus: [],
     recentByMtime: [],
-    sessionPaths: io.sessionPaths?.() ?? [],
+    sessionPaths: [],
     routeHints: [],
     probes: {},
+  }
+
+  // 本会话提到过的路径：必须真的存在于工作区（URL/IP/拼错的文件名都不是证据），
+  // 否则 probe 会退化成「把你聊天里出现过的词都当候选」。
+  for (const item of io.sessionPaths?.() ?? []) {
+    const p = String(item?.path ?? '').trim()
+    if (!p || p.length < 3) continue
+    if (/^[a-z][a-z0-9+.-]*:\/\//iu.test(p) || /^\d+\.\d+\.\d+\.\d+$/u.test(p)) continue
+    let exists = false
+    try {
+      const abs = /^([A-Za-z]:)?[\\/]/u.test(p) ? p : io.join(io.cwd, p)
+      const info = await io.stat?.(abs)
+      exists = Boolean(info && !(info.isDirectory?.() ?? false))
+    } catch { exists = false }
+    facts.sessionPaths.push({ ...item, path: p.replace(/\\/gu, '/'), exists })
   }
 
   // 1) git：最近改动的文件

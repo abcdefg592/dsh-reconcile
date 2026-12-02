@@ -13,7 +13,7 @@ import {
   applyVerdicts, needsSkeleton, TASK_FILE, EVIDENCE_FILE, VERDICTS,
 } from '../src/taskfile.js'
 import { judgeItem, judgeAll, summarize, formatReport } from '../src/evidence.js'
-import { reconcile, overlay, setManual, readEvidence, readTask, WRITER, currentVerdict } from '../src/reconcile.js'
+import { reconcile, overlay, setManual, readEvidence, readTask, WRITER, currentVerdict, rewriteCheckboxes } from '../src/reconcile.js'
 import {
   rankCandidates, buildQuestion, extractPaths, collectFacts, FALLBACK_OPTION, MAX_OPTIONS,
   detectTaskKind, buildIntakeQuestions, composePrompt,
@@ -523,6 +523,38 @@ ambiguity: 82
     assert.match(task, /- \[ \] A1 /)
   })
 
+  await testAsync('skipCommands：对账不执行任何命令（此前参数在 reconcile→judgeAll 之间被丢掉）', async () => {
+    let execCalls = 0
+    const io = memoryIo({
+      'C:/w/TASK.md': SAMPLE_TASK,
+      'C:/w/src/pages/index.tsx': 'x\n  min-width: 0;\n',
+    })
+    const inner = io.exec
+    io.exec = async (...args) => {
+      execCalls += 1
+      return inner(...args)
+    }
+    io.skipCommands = true
+    const result = await reconcile(io)
+    assert.equal(execCalls, 0, 'skipCommands=true 时不该执行任何 command 证据')
+    const commandItem = result.results.find((r) => r.evidence?.kind === 'command')
+    assert.equal(commandItem.verdict, VERDICTS.UNVERIFIED, '命令项应记为未验证而不是跑掉')
+  })
+
+  await testAsync('闸门降级后回写勾选：文件里的 [x] 要与最终判定一致', async () => {
+    const checked = SAMPLE_TASK.replace('- [ ] A2 ', '- [x] A2 ').replace('- [ ] A1 ', '- [x] A1 ')
+    const io = memoryIo({ 'C:/w/TASK.md': checked })
+    assert.match(io.files.get('C:/w/TASK.md'), /- \[x\] A2 /)
+    const changed = await rewriteCheckboxes(io, [
+      { id: 'A2', verdict: 'unverified' },
+      { id: 'A1', verdict: 'pass' },
+    ])
+    assert.equal(changed.changed, true)
+    const after = io.files.get('C:/w/TASK.md')
+    assert.match(after, /- \[ \] A2 /, '被降级的条目在文件里不该还是 [x]')
+    assert.match(after, /- \[x\] A1 /)
+  })
+
   await testAsync('覆盖：先塞一份伪造的 evidence.json，对账后只剩插件结果', async () => {
     const forged = JSON.stringify({
       version: 1, writer: 'model', checkedAt: '2026-11-28T00:00:00.000Z', planDigest: 'x',
@@ -988,7 +1020,7 @@ x
 {
   const source = readFileSync(new URL('../index.js', import.meta.url), 'utf8')
   test('提示词：不要求模型写未达标行（由插件渲染，避免重复）', () => {
-    assert.match(source, /只有当当前工作区存在 TASK\.md/, '缺少「有清单才 check」的条件')
+    assert.match(source, /只有当工作区存在 TASK\.md、且这份清单属于本会话/, '缺少「有清单且属于本会话才 check」的条件')
     assert.match(source, /不要自己写「未达标/, '模型仍被要求自己写未达标行')
     assert.match(source, /由插件在答复之外的收尾行渲染/, '没有说明这行由插件渲染')
   })

@@ -20,6 +20,7 @@ import {
 } from './src/taskfile.js'
 import {
   reconcile, readTask, readEvidence, writeSkeleton, setManual, currentVerdict, diffPlan, applyPlanDrift, evidenceLooksForeign,
+  classifyTaskOwner, rewriteCheckboxes,
 } from './src/reconcile.js'
 import { headlineForCounts } from './src/evidence.js'
 import {
@@ -114,14 +115,21 @@ export function apply(ctx, rawConfig = {}) {
   /* 判定 / 对账                                                         */
   /* ------------------------------------------------------------------ */
 
-  const runCheck = async (agent, { skipCommands = false } = {}) => {
+  const runCheck = async (agent, { skipCommands = false, adopt = false } = {}) => {
     const io = ioFor(agent)
     const checkedEntry = stateOf(agent?.session?.id)
     checkedEntry.touched = true
     // 刚对过账 → 本轮的「写过东西」标记可以清了
     checkedEntry.dirty = false
-    // 只有真正对过账的会话才拥有这份清单的收尾行；但如果清单已经记了属主会话（前置区 session:），
-    // 别的会话即使对了一次账也不接管显示权 —— 否则同工作区两个会话会互相看到对方的任务。
+    // 会话可以换工作区：清单级状态（漂移基准/旧判定/人工确认）不能跟着会话走，否则会串到别的目录的清单上
+    if (checkedEntry.cwd && checkedEntry.cwd !== io.cwd) {
+      checkedEntry.originalPlan = null
+      checkedEntry.verdict = null
+      checkedEntry.manual = {}
+      checkedEntry.tampered = false
+      log('info', 'workspace changed, plan state reset', { from: checkedEntry.cwd, to: io.cwd })
+    }
+    checkedEntry.cwd = io.cwd
     let ownerSession = null
     let ownerRaw = null
     try {
@@ -130,9 +138,10 @@ export function apply(ctx, rawConfig = {}) {
       ownerRaw = read?.raw ?? null
     } catch { /* 读不到就按无属主处理 */ }
     const callerSession = agent?.session?.id ? String(agent.session.id) : null
+    const ownership = classifyTaskOwner(ownerSession, callerSession)
     // 工作区级的 TASK.md 可能属于**另一个会话的任务**。对别人的清单执行证据、重写勾选/证据文件
     // 都是破坏性的，所以这里必须先校验属主：不是自己的清单就拒绝，只允许只读 status。
-    if (ownerSession && callerSession && String(ownerSession) !== callerSession) {
+    if (ownership === 'foreign') {
       log('warn', 'check refused: foreign task', { owner: String(ownerSession) })
       return {
         ok: false,
@@ -141,26 +150,38 @@ export function apply(ctx, rawConfig = {}) {
         summary: null,
         warnings: [],
         message: `这份清单属于另一个会话（session: ${ownerSession}），不能在这里对它执行证据或改写。`
-          + ' 只读查看用 action=status；确实要在本会话接管，就让用户在面板确认或先用 action=open 带 force:true 重新建一份。',
+          + ' 只读查看用 action=status；确实要接管，请用户在会话面板点「接管清单」'
+          + '（或 action=check 带 adopt:true——那是把清单改判给本会话，不会覆盖内容）。',
       }
     }
-    if (!ownerSession) {
-      // 老清单没有属主：谁先对账就写进 frontmatter，归谁显示（只写一次，其他会话之后看不到）
-      const sessionId = callerSession
-      if (sessionId && ownerRaw) {
-        const claimed = claimPlan(ownerRaw, sessionId)
-        if (claimed.changed) {
-          try {
-            await io.writeText(io.join(io.cwd, TASK_FILE), claimed.markdown)
-            ownerSession = sessionId
-            log('info', 'plan ownership claimed', { sessionId })
-          } catch { /* 写不进去就只当作本次显示 */ }
-        } else {
-          ownerSession = sessionId
+    if (ownership === 'unclaimed') {
+      // 没有 session 行 = 来路不明的清单（更早的任务 / 另一个会话留下的）。
+      // 默认**不认领、不执行**：自动对账尤其不能替用户把别人的清单收编。
+      if (!adopt) {
+        log('info', 'check refused: unclaimed task')
+        return {
+          ok: false,
+          code: 'UNCLAIMED_TASK',
+          headline: null,
+          summary: null,
+          warnings: [],
+          message: '这份 TASK.md 没有属主（可能是别的会话/更早任务留下的），本会话不自动认领、也不会替它跑证据。'
+            + ' 只读用 action=status；要在本会话接管，请用户在面板点「接管清单」，或 action=check 带 adopt:true。',
         }
       }
+      // 用户显式接管：只补一行 session，不改内容
+      if (callerSession && ownerRaw) {
+        const claimed = claimPlan(ownerRaw, callerSession)
+        if (claimed.changed) {
+          await io.writeText(io.join(io.cwd, TASK_FILE), claimed.markdown)
+          log('info', 'plan ownership adopted', { sessionId: callerSession })
+        }
+      } else if (callerSession && !ownerRaw) {
+        // 没有清单可接管（readTask 失败）：按未认领处理，直接返回
+        return { ok: false, code: 'UNCLAIMED_TASK', headline: null, summary: null, warnings: [], message: '读不到 TASK.md，无法接管。' }
+      }
       checkedEntry.mine = true
-    } else if (String(ownerSession) === callerSession) {
+    } else {
       checkedEntry.mine = true
     }
     if (skipCommands) io.skipCommands = true
@@ -211,6 +232,11 @@ export function apply(ctx, rawConfig = {}) {
           quality: gated.quality.blocking.length,
           confirmed: gated.confirmed,
         })
+        // 勾选是 reconcile() 在闸门之前按原始判定写的；闸门把条目降级后必须回写，
+        // 否则 TASK.md 里还是 [x]，和收尾行/面板对不上。
+        try {
+          await rewriteCheckboxes(io, gated.results)
+        } catch { /* 回写失败不影响对账结果 */ }
       }
       result.headline = gated.headline
       result.summary = gated.summary
@@ -230,7 +256,7 @@ export function apply(ctx, rawConfig = {}) {
           ...(result.report ?? {}),
           headline: gated.headline,
           lines: [
-            '对账：' + gated.summary.pass + '/' + gated.summary.total + ' 通过，未达标 ' + gated.summary.unmet + ' 项',
+            '对账：' + gated.summary.pass + '/' + gated.summary.total + ' 通过，未通过 ' + gated.summary.fail + ' 项，未验证 ' + gated.summary.unverified + ' 项',
             ...(result.report?.lines ?? []).slice(1),
             ...gateLines,
           ],
@@ -352,6 +378,8 @@ export function apply(ctx, rawConfig = {}) {
       planDrift,
       quality: planQuality,
       planConfirmed,
+      // 清单没有 session 属主 = 来路不明（更早的任务/别的会话留下的），面板给「接管清单」按钮
+      unclaimed: Boolean(task && !(task.frontmatter?.session)),
       band: task ? 'task' : (entry.score?.band ?? 'none'),
     }
   }
@@ -368,10 +396,12 @@ export function apply(ctx, rawConfig = {}) {
     name: 'reconcile',
     description:
       '交账：任务清单与收工对账。action=check 由插件自己在沙箱里执行 TASK.md 的验收项并写 TASK.evidence.json，'
-      + '返回「对账：x/y 通过，未达标 N 项」；模型的自述不能替代它。action=open 生成/覆盖 TASK.md 清单骨架；'
-      + 'action=status 读当前清单与上次判定。'
+      + '返回「对账：x/y 通过，未通过 F 项，未验证 U 项」；模型的自述不能替代它。action=open 生成/覆盖 TASK.md 清单骨架；'
+      + 'action=status 读当前清单与上次判定（只读，可用于任何清单）。'
       + '「证据: manual」的项只能由**用户**在会话面板上点「我确认通过」，模型没有给它点通过的通道。'
-      + '当工作区存在 TASK.md 时，收工前必须调用 action=check，不得自行宣称通过（纯问答/咨询不需要）。',
+      + 'check 只对**本会话自己的清单**生效：属于别的会话会返回 FOREIGN_TASK，没有 session 属主会返回 UNCLAIMED_TASK'
+      + '（这类清单请让用户在面板点「接管清单」，或用 adopt:true 显式接管；不要用 open force 覆盖别人的账）。'
+      + '只有当工作区存在 TASK.md 且这份清单属于本会话时，收工前才必须调用 action=check（纯问答/咨询不需要）。',
     parameters: {
       type: 'object',
       properties: {
@@ -400,7 +430,12 @@ export function apply(ctx, rawConfig = {}) {
           },
         },
         ambiguity: { type: 'number', description: 'open 时：当前含糊度（0-100），会写进前置区' },
-        force: { type: 'boolean', description: 'open 时：工作区已有别的任务/别的会话的清单时，传 true 才允许覆盖' },
+        force: { type: 'boolean', description: 'open 时：工作区已有别的任务/别的会话的清单时，传 true 才允许覆盖内容' },
+        adopt: {
+          type: 'boolean',
+          description: 'check 时：把**没有属主**的老清单显式接管给本会话（只补 session 行，不改内容）。'
+            + '属于别的会话（FOREIGN_TASK）不能用它绕过；那种情况要用户点「接管清单」。',
+        },
       },
       required: ['action'],
     },
@@ -482,14 +517,14 @@ export function apply(ctx, rawConfig = {}) {
         }])
       }
       if (action === 'manual') {
-        // 防伪造：manual 项的通过只能来自用户点击（Host 路由 actor=user），模型没有这条路。
+        // 历史遗留分支（参数枚举里已没有 manual）：保留一句明确拒绝，避免模型误用旧写法。
         return textResult([{
           ok: false,
-          message: 'manual 项只能由用户在会话面板上点「我确认通过」；模型不能给自己点通过。请把这一项列为「未验证」交给用户。',
+          message: '没有 manual 动作；人工通过只能由用户在会话面板上点「我确认通过」。',
         }])
       }
       // check
-      const result = await runCheck(agent)
+      const result = await runCheck(agent, { adopt: args?.adopt === true })
       log('info', 'reconcile done', {
         action, ms: Date.now() - startedAt,
         ok: Boolean(result?.ok),
@@ -659,7 +694,7 @@ export function apply(ctx, rawConfig = {}) {
         '## 交账（dsh-reconcile）',
         '1) 用户用了指代词（那个页面 / 上次那份数据 / 老样子 / 同上）时，**先调 probe_intent action=probe** 拿到带证据的候选，再 **action=ask** 带候选问；禁止凭印象猜目标，也不要先问「你指哪个」。',
         '2) 写操作（改/加/删/重构/迁移）且目标或验收标准说不清时，先用 reconcile action=open 把 TASK.md 建起来（目标 + 关键约束 + 3~7 条可判定真假的验收项，每条带证据规格 command/file/manual）。空清单不算开始。**建完清单要告诉用户在面板上点「确认清单」**：新清单默认待确认，你确认不了（工具里没有这个动作），未确认时整份清单都记未验证。',
-        '3) **只有当当前工作区存在 TASK.md（这次任务有验收清单）时，收工前才调 reconcile action=check**。判定只有「通过 / 未通过 / 未验证」三种，以插件跑出来的为准；你自己写的「已完成」不算数，也不要去改 TASK.evidence.json（会被覆盖）。',
+        '3) **只有当工作区存在 TASK.md、且这份清单属于本会话（前置区 `session:` 是本会话）时，收工前才调 reconcile action=check**。别人的清单（FOREIGN_TASK）只读 status、不要动手；没有属主的清单（UNCLAIMED_TASK）也不要自动接管——在答复里让用户去面板点「接管清单」。判定只有「通过 / 未通过 / 未验证」三种，以插件跑出来的为准；你自己写的「已完成」不算数，也不要去改 TASK.evidence.json（会被覆盖）。',
         '4) **不要自己写「未达标：N 项」这一行**。它由插件在答复之外的收尾行渲染（有清单的会话里你能看到），模型再写一遍只是重复。有未通过/未验证项时，直接在正文里说清是哪几项、为什么没过即可；也不要试图用别的话术冒充这个结论。',
         '5) 证据要可追溯：文件写 `路径:行号`，命令写命令本身 + 退出码。不要写「已验证」。',
       ].join('\n'),
@@ -924,11 +959,17 @@ export function apply(ctx, rawConfig = {}) {
         const io = ioFor(agent)
         const read = await readTask(io)
         if (!read) return
-        // 别人的清单不碰：连自动对账都不该去执行别的任务的命令
+        // 收尾自动对账**永不认领**来路不明的清单，也不碰别人会话的清单：
+        // 上一版本这里会把无属主的老清单写成自己的，然后在无人值守时重跑它的命令。
         const owner = read.parsed?.frontmatter?.session ?? null
         const self = agent.session?.id ? String(agent.session.id) : null
-        if (owner && self && String(owner) !== self) {
+        const ownership = classifyTaskOwner(owner, self)
+        if (ownership === 'foreign') {
           log('info', 'auto-check skipped', { reason: 'foreign task' })
+          return
+        }
+        if (ownership === 'unclaimed') {
+          log('info', 'auto-check skipped', { reason: 'unclaimed task（等用户接管）' })
           return
         }
         // 默认只核 file/manual，不自动执行清单里的 command 证据（那等于无人值守地跑模型写下的命令）。
@@ -1029,6 +1070,24 @@ export function apply(ctx, rawConfig = {}) {
           ? { report: result.report, headline: result.headline, summary: result.summary, checkedAt: result.checkedAt }
           : { code: result?.code, message: result?.message, headline: result?.headline },
       })
+    }],
+    ['/api/dsh-reconcile/adopt', ['POST'], async (request) => {
+      const body = await readJson(request)
+      const agent = agentFromRequest(ctx, String(body.sessionId ?? ''))
+      if (!agent) return json({ ok: false, error: 'session-not-live' }, 404)
+      const io = ioFor(agent)
+      const read = await readTask(io)
+      if (!read) return json({ ok: false, error: 'no-task' }, 404)
+      // 接管权只给面板上的人：把没有属主的清单改判给本会话（只补一行 session，不改内容）
+      const owner = read.parsed?.frontmatter?.session ?? null
+      if (owner && String(owner) !== String(agent.session?.id ?? '')) {
+        return json({ ok: false, error: 'owned-by-another-session', owner }, 409)
+      }
+      const claimed = claimPlan(read.raw ?? '', String(agent.session?.id ?? ''))
+      if (claimed.changed) await io.writeText(read.path, claimed.markdown)
+      log('info', 'plan adopted by user', { sessionId: agent.session?.id ?? null, changed: claimed.changed })
+      const result = await runCheck(agent, { adopt: true })
+      return json({ ok: Boolean(result?.ok), code: result?.code ?? null, headline: result?.headline ?? null })
     }],
     ['/api/dsh-reconcile/confirm', ['POST'], async (request) => {
       const body = await readJson(request)

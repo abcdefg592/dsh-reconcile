@@ -98,6 +98,31 @@ export function evidenceLooksForeign(data) {
   return data.writer !== WRITER
 }
 
+/** 清单属主归类：own（本会话）/ foreign（别的会话）/ unclaimed（没有 session 行）。 */
+export function classifyTaskOwner(ownerSession, selfSession) {
+  const owner = ownerSession ? String(ownerSession) : ''
+  const self = selfSession ? String(selfSession) : ''
+  if (owner === '') return 'unclaimed'
+  if (self !== '' && owner === self) return 'own'
+  return 'foreign'
+}
+
+/**
+ * 把（闸门之后的）最终判定回写成 TASK.md 的勾选标记。
+ * 为什么需要：勾选是 reconcile() 在**闸门之前**按原始判定写的，
+ * 质量门槛/漂移/待确认把条目降级成未验证后，文件里却还是 [x] —— 文件和收尾行会对不上。
+ */
+export async function rewriteCheckboxes(io, results) {
+  const read = await readTask(io)
+  if (!read) return { changed: false }
+  const byId = {}
+  for (const item of results ?? []) byId[item.id] = { verdict: item.verdict }
+  const applied = applyVerdicts(read.raw ?? '', byId)
+  if (!applied.changed) return { changed: false }
+  await io.writeText(read.path, applied.markdown)
+  return { changed: true }
+}
+
 /**
  * 从 verdicts 得到给最终答复的那一行（未通过 / 未验证分开报）。
  */
@@ -284,6 +309,9 @@ export async function reconcile(io) {
     resolve: io.resolve,
     signal: io.signal,
     defaultTimeoutMs: io.defaultTimeoutMs,
+    // 必须把 io 上的开关透传下去：judgeItem 读的是这个对象的 skipCommands，
+    // 之前漏了这一行 → autoCheckCommands:false 变成了死参数，自动对账照样执行命令。
+    skipCommands: io.skipCommands === true,
     manualDecisions,
   })
 

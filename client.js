@@ -223,6 +223,7 @@ function formatScore(result) {
       scoreLabel: '含糊度',
       scoreFailed: '评分请求失败',
       planEdited: '⚠ 清单被改过',
+      adoptPlan: '接管清单',
       driftConfirm: '我确认改过',
       driftConfirmRemoved: '我确认删除',
       confirmPlan: '确认清单',
@@ -268,6 +269,7 @@ function formatScore(result) {
       scoreLabel: 'Ambiguity',
       scoreFailed: 'scoring request failed',
       planEdited: '⚠ plan edited',
+      adoptPlan: 'Adopt plan',
       driftConfirm: 'I confirm the edit',
       driftConfirmRemoved: 'I confirm the deletion',
       confirmPlan: 'Confirm plan',
@@ -521,6 +523,24 @@ function formatScore(result) {
         }
       }, [sessionId, load, t])
 
+      // 接管清单：没有 session 属主的老清单，模型不会自动认领，只有面板上的人能点
+      const adoptPlan = useCallback(async () => {
+        if (!sessionId) return
+        setBusy(true)
+        setError(null)
+        setStatus(null)
+        try {
+          await postJson('/adopt', { sessionId })
+          if (alive.current) setStatus({ kind: 'ok', text: t('adoptPlan') })
+          await load(true)
+        } catch (reason) {
+          const message = reason instanceof Error ? reason.message : String(reason)
+          if (alive.current) setStatus({ kind: 'err', text: `${t('checkFailed')}：${message}` })
+        } finally {
+          if (alive.current) setBusy(false)
+        }
+      }, [sessionId, load, t])
+
       const confirmManual = useCallback(async (itemId, confirmChange = false) => {
         if (!sessionId) return
         setBusy(true)
@@ -575,7 +595,10 @@ function formatScore(result) {
       // 只有这份清单是本会话产出/对账过的（state.mine），或清单前置区的 session 就是本会话，才渲染。
       const ownerMatchesSession = Boolean(state.taskSession) && String(state.taskSession) === String(sessionId)
       const mine = Boolean(state.mine) || ownerMatchesSession
-      if (task && !mine) return null
+      // 无属主的老清单：本会话碰过（status/check 被拒/touched）就要显示出来，
+      // 否则用户看不到「接管清单」按钮——模型也不会自动认领。
+      const unclaimedVisible = Boolean(state.unclaimed) && Boolean(state.touched)
+      if (task && !mine && !unclaimedVisible) return null
       if (!task && !(state.score && state.score.band === 'panel')) return null
 
       const results = Array.isArray(verdict?.results) ? verdict.results : []
@@ -614,6 +637,15 @@ function formatScore(result) {
             }, `${t('planEdited')} ${[...(state.planDrift.edited ?? []), ...(state.planDrift.removed ?? [])].join(',')}`)
             : null,
           state.tampered ? h('span', { style: S.dangerBadge }, 'evidence.json 被外部改过，已忽略') : null,
+          state.unclaimed
+            ? h('button', {
+              type: 'button',
+              style: { ...S.button, color: T.danger, borderColor: T.danger },
+              disabled: busy,
+              title: '这份 TASK.md 没有属主（可能是别的会话/更早任务留下的）；插件不会自动认领，也不会替它跑证据',
+              onClick: () => { void adoptPlan() },
+            }, t('adoptPlan'))
+            : null,
           state.planConfirmed === false
             ? h('button', {
               type: 'button',

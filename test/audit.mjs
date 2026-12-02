@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 
 import { skeleton, parseTask, applyVerdicts, openConflict, itemDigest, isPlanConfirmed, confirmPlan, claimPlan } from '../src/taskfile.js'
-import { diffPlan, applyPlanDrift, evidenceLooksForeign } from '../src/reconcile.js'
+import { diffPlan, applyPlanDrift, evidenceLooksForeign, classifyTaskOwner } from '../src/reconcile.js'
 import { headlineForCounts } from '../src/evidence.js'
 import { checkPlanQuality, applyQualityGates } from '../src/quality.js'
 
@@ -93,7 +93,7 @@ check('会话状态表是 LRU（访问刷新顺序）', () => {
 })
 check('open 有覆盖保护且工具描述是条件式的', () => {
   assert.match(indexSource, /openConflict\(/, 'open 没有调用覆盖保护')
-  assert.match(indexSource, /当工作区存在 TASK\.md 时，收工前必须调用 action=check/, '工具描述仍是无条件要求')
+  assert.match(indexSource, /只有当工作区存在 TASK\.md 且这份清单属于本会话时，收工前才必须调用 action=check/, '工具描述仍是无条件要求')
 })
 check('present 不再被写操作 gate 拦截（它不是文件写）', () => {
   const block = /const WRITE_TOOLS = new Set\(\[([\s\S]*?)\]\)/u.exec(indexSource)
@@ -345,8 +345,8 @@ console.log('review 回归：')
 check('别人的清单不许对账（拒绝执行/改写，只读 status）', () => {
   assert.match(indexSource, /code: 'FOREIGN_TASK'/, '缺少 FOREIGN_TASK 拒绝分支')
   const foreignIdx = indexSource.indexOf("code: 'FOREIGN_TASK'")
-  const claimIdx = indexSource.indexOf('plan ownership claimed')
-  assert.ok(foreignIdx > 0 && foreignIdx < claimIdx, '必须在写属主之前就拒绝，不能先认领再执行')
+  const adoptIdx = indexSource.indexOf('plan ownership adopted')
+  assert.ok(foreignIdx > 0 && adoptIdx > 0 && foreignIdx < adoptIdx, '必须在任何写属主之前就拒绝，不能先认领再执行')
 })
 check('自动对账不去执行别人清单里的命令', () => {
   assert.match(indexSource, /reason: 'foreign task'/, '自动对账缺少 foreign 跳过')
@@ -390,6 +390,44 @@ check('客户端用服务端算好的 split 文案（不再自己数 unmet）', 
   const clientSource = readFileSync(path.join(here, '..', 'client.js'), 'utf8')
   assert.match(clientSource, /state\.headline/, '客户端没用服务端 headline')
   assert.ok(!/`\$\{t\('unmetLine'\)\}：\$\{unmet\.length\}/.test(clientSource), '客户端还在自己拼未达标数')
+})
+
+check('属主分类：own / foreign / unclaimed', () => {
+  assert.equal(classifyTaskOwner('session-a', 'session-a'), 'own')
+  assert.equal(classifyTaskOwner('session-a', 'session-b'), 'foreign')
+  assert.equal(classifyTaskOwner(null, 'session-b'), 'unclaimed')
+  assert.equal(classifyTaskOwner('', 'session-b'), 'unclaimed')
+})
+check('无属主清单不会被自动认领（autoCheck 跳过）', () => {
+  assert.match(indexSource, /ownership === 'unclaimed'/, '缺少 unclaimed 分支')
+  assert.match(indexSource, /auto-check skipped', \{ reason: 'unclaimed task/, '自动对账遇到无属主清单必须跳过')
+  assert.ok(!/plan ownership claimed/.test(indexSource), '旧的无条件认领代码还在')
+  assert.match(indexSource, /plan ownership adopted/, '显式接管路径缺失')
+})
+check('check 支持 adopt 显式接管，但不会绕过 FOREIGN', () => {
+  assert.match(indexSource, /adopt: \{\s*type: 'boolean'/, '工具缺少 adopt 参数')
+  assert.match(indexSource, /runCheck\(agent, \{ adopt: args\?\.adopt === true \}\)/, 'check 没把 adopt 传下去')
+  assert.match(indexSource, /runCheck\(agent, \{ adopt: true \}\)/, '面板接管路由没传 adopt')
+})
+check('skipCommands 真的透传到 judgeAll（曾经是死参数）', () => {
+  const reconcileSource = readFileSync(path.join(here, '..', 'src', 'reconcile.js'), 'utf8')
+  assert.match(reconcileSource, /skipCommands: io\.skipCommands === true/, 'reconcile() 没把 io.skipCommands 透传下去')
+})
+check('probe 的 session 候选必须真实存在', async () => {
+  const { rankCandidates } = await import('../src/probe.js')
+  const base = {
+    now: Date.now(), gitRecent: [], gitStatus: [], recentByMtime: [], routeHints: [],
+  }
+  const gone = rankCandidates('改一下那个页面', { ...base, sessionPaths: [{ path: 'nope/x.tsx', count: 2, exists: false }] })
+  assert.equal(gone.length, 0, '不存在的路径不能当候选')
+  const alive = rankCandidates('改一下那个页面', { ...base, sessionPaths: [{ path: 'src/pages/index.tsx', count: 2, exists: true }] })
+  assert.ok(alive.length > 0, '存在且被引用过的路径应当成为候选')
+})
+check('面板有「接管清单」按钮且只走 /adopt', () => {
+  const clientSource = readFileSync(path.join(here, '..', 'client.js'), 'utf8')
+  assert.match(clientSource, /postJson\('\/adopt'/, '客户端没调 /adopt')
+  assert.match(clientSource, /adoptPlan/, '缺少接管处理函数')
+  assert.match(indexSource, /api\/dsh-reconcile\/adopt/, '缺少 /adopt 路由')
 })
 
 /* -------------------------- 反骚扰护栏 -------------------------- */
