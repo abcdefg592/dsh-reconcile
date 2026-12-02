@@ -13,7 +13,8 @@ import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 
 import { skeleton, parseTask, applyVerdicts, openConflict, itemDigest, isPlanConfirmed, confirmPlan, claimPlan } from '../src/taskfile.js'
-import { diffPlan, applyPlanDrift } from '../src/reconcile.js'
+import { diffPlan, applyPlanDrift, evidenceLooksForeign } from '../src/reconcile.js'
+import { headlineForCounts } from '../src/evidence.js'
 import { checkPlanQuality, applyQualityGates } from '../src/quality.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -337,6 +338,58 @@ check('已有属主时不会被别的会话抢走', () => {
   const second = claimPlan(md, 'session-b')
   assert.equal(second.changed, false)
   assert.equal(parseTask(second.markdown).frontmatter.session, 'session-a')
+})
+
+/* ---------------- 这轮 review 修复的回归（严重 1~5 + 小缺陷） ---------------- */
+console.log('review 回归：')
+check('别人的清单不许对账（拒绝执行/改写，只读 status）', () => {
+  assert.match(indexSource, /code: 'FOREIGN_TASK'/, '缺少 FOREIGN_TASK 拒绝分支')
+  const foreignIdx = indexSource.indexOf("code: 'FOREIGN_TASK'")
+  const claimIdx = indexSource.indexOf('plan ownership claimed')
+  assert.ok(foreignIdx > 0 && foreignIdx < claimIdx, '必须在写属主之前就拒绝，不能先认领再执行')
+})
+check('自动对账不去执行别人清单里的命令', () => {
+  assert.match(indexSource, /reason: 'foreign task'/, '自动对账缺少 foreign 跳过')
+  assert.match(indexSource, /autoCheckCommands: false/, 'autoCheckCommands 默认应为 false（不无人值守跑命令）')
+})
+check('开新清单会清掉上一份的人工确认与漂移基准', () => {
+  assert.match(indexSource, /entryForOpen\.manual = \{\}/, 'open 没清 manual（同编号会复用旧确认）')
+  assert.match(indexSource, /entryForOpen\.originalPlan = null/, 'open 没清 originalPlan（旧条目会挂成被删）')
+})
+check('未通过 / 未验证分开报（不再混成一个「未达标」数）', () => {
+  assert.equal(headlineForCounts(0, 2), '未达标：0 项 · 未验证 2 项')
+  assert.equal(headlineForCounts(1, 2), '未达标：1 项 · 未验证 2 项')
+  assert.equal(headlineForCounts(1, 0), '未达标：1 项')
+  assert.equal(headlineForCounts(0, 0), '未达标：0 项')
+})
+check('mechanism-1：只有 mtime/git 没有相关性时不出候选', async () => {
+  const { rankCandidates } = await import('../src/probe.js')
+  const facts = {
+    now: Date.now(), gitRecent: [], gitStatus: [], sessionPaths: [], routeHints: [],
+    recentByMtime: [
+      { path: 'TASK.evidence.json', mtimeMs: Date.now() - 1000 },
+      { path: 'package.json', mtimeMs: Date.now() - 2000 },
+    ],
+  }
+  assert.equal(rankCandidates('改一下那个页面', facts).length, 0, 'mtime 不能单独当相关性')
+  const withSession = { ...facts, sessionPaths: [{ path: 'src/pages/index.tsx', count: 2 }] }
+  assert.ok(rankCandidates('改一下那个页面', withSession).length > 0, '本会话引用过才算相关')
+})
+check('evidence.json 被外部写时能识别（tampered 不再是空承诺）', () => {
+  assert.equal(evidenceLooksForeign({ writer: 'model' }), true)
+  assert.equal(evidenceLooksForeign({ writer: 'dsh-reconcile/1.0.0' }), false)
+  assert.match(indexSource, /evidenceLooksForeign\(/, 'uiState 没用上这个判定')
+})
+check('uiState 的 quality 键不再重复', () => {
+  const occurrences = (indexSource.match(/quality: planQuality/g) ?? []).length
+  assert.equal(occurrences, 1, 'quality 键应只出现一次')
+  assert.ok(!/quality: verdicts\?\.report\?\.quality/.test(indexSource), '旧的 quality 键还残留')
+})
+
+check('客户端用服务端算好的 split 文案（不再自己数 unmet）', () => {
+  const clientSource = readFileSync(path.join(here, '..', 'client.js'), 'utf8')
+  assert.match(clientSource, /state\.headline/, '客户端没用服务端 headline')
+  assert.ok(!/`\$\{t\('unmetLine'\)\}：\$\{unmet\.length\}/.test(clientSource), '客户端还在自己拼未达标数')
 })
 
 /* -------------------------- 反骚扰护栏 -------------------------- */

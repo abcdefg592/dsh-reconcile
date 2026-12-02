@@ -72,7 +72,22 @@ DeepSeek Harness 插件：**先核事实、再决定问不问、收工对账**�
 
 老清单没有 `confirmed:` 行 → 按已确认处理，不会被追溯打扰。
 
-两条都在 `src/quality.js` / `src/taskfile.js`，纯函数，离线可测（`test/audit.mjs` 34 项）。
+两条都在 `src/quality.js` / `src/taskfile.js`，纯函数，离线可测（`test/audit.mjs` 49 项）。
+
+### 已知限制（不是 bug，是取舍）
+
+- **质量门槛是形态判定**：它看长度、锚点、含糊度信号。模型很快会学会「把句子写长、塞个数字」来过闸；
+  反过来，短而精确的条目（「exit code 0」）也可能被判不合格。这是 Goodhart，不是安全边界——
+  它只负责把「明显松」的挡在门外，最终还是要你在「确认清单」那一步看一眼。
+- **一部分强制力来自提示词**：规则以 system prompt 注入（约 5 条），每轮固定占几百 token；
+  模型换 preset、或别的插件抢提示词位置时，这部分可能失效。真正在运行时兜底的是「建清单之后」那一段：
+  收尾行、属主校验、清单确认、证据重跑都不依赖模型配合。
+- **command 证据由模型写、插件执行**：`reconcile check` 会在沙箱里真跑清单里的命令；自动对账默认不跑
+  （`autoCheckCommands: false`）。在这个 profile 里模型本来就有 shell，所以不构成提权；
+  但在「shell 被拒、插件被放行」的会话里，这是一条绕过审批的通道——介意的话把 `autoCheck` 也关掉，只手工对账。
+- **`TASK.md` 是工作区级的**：多个会话共用一个工作区时，靠前置区 `session:` 属主隔离；没有属主的老清单
+  由第一个对账的会话认领。同一工作区并发跑两个任务仍不推荐。
+- **人工确认只存进程内存**：进程重启后「我确认通过」退回未验证，需要重新点一次（安全优先）。
 
 ### 清单是模型写的，改清单会留痕
 
@@ -160,7 +175,7 @@ dsh plugin --profile web add github:abcdefg592/dsh-reconcile
     deicticEscalation: true      # 指代 + 已过提示线升级为「先核事实再问」
     logScores: true          # 把分值构成写进会话日志
     scoreLogMode: threshold  # threshold | always：什么时候把分值写进会话日志
-    autoCheckCommands: true # 收尾自动对账要不要真跑 command 证据（清单里有 pnpm test 时可关）
+    autoCheckCommands: false # 收尾自动对账要不要执行 command 证据（默认不执行：无人值守跑模型写下的命令）
     gateWrites: false        # 打开后：高含糊度的写操作在提问前会被挡住
     commandTimeoutMs: 120000 # command 证据的超时
     autoCheck: true          # 每个 turn 收尾自动对账
@@ -187,13 +202,13 @@ TASK.evidence.json
 ## 自检（离线，不联网、不启宿主）
 
 ```sh
-node test/selfcheck.mjs          # 90 项：打分表 / TASK.md / 三种证据判定 / 覆盖与防伪造 / 跨站 / 候选 / 对拍 / 护栏 / 任务维度提问
+node test/selfcheck.mjs          # 91 项：打分表 / TASK.md / 三种证据判定 / 覆盖与防伪造 / 跨站 / 候选 / 对拍 / 护栏 / 任务维度提问
 node test/acceptance-intake.mjs  # 乱码信号 + 维度提问的独立验收
-node test/audit.mjs              # 审计护栏：open 覆盖保护 / 回写不丢属主 / 提问取消不崩 / LRU
+node test/audit.mjs              # 审计护栏 49 项：属主校验 / 相关性门槛 / 未通过与未验证分开报 / open 覆盖保护 / 回写不丢属主 / 提问取消不崩 / LRU
 node test/client-smoke.mjs # 客户端冒烟：桩 React 里真渲染三个组件（抓「组件体引用未定义变量」这类运行时崩溃）
 ```
 
-当前：**90/90 全绿**，客户端冒烟 **13/13 场景**通过。覆盖打分表 16 项、TASK.md 解析/回写 14 项、三种证据判定 16 项、
+当前：**自检 91/91、审计 49/49 全绿**，客户端冒烟 **17/17 场景**通过。覆盖打分表 16 项、TASK.md 解析/回写 14 项、三种证据判定 16 项、
 evidence 覆盖与防伪造 13 项、骨架与返工 4 项、跨站拒绝 8 项、候选排序 7 项、客户端打分器对拍 2 项、作用域护栏 1 项、任务维度提问 8 项。
 
 没有 `node` 的机器上，可以用 DSH 自带的 Electron 当 node：

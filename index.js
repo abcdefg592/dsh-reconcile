@@ -19,8 +19,9 @@ import {
   isPlanConfirmed, confirmPlan,
 } from './src/taskfile.js'
 import {
-  reconcile, readTask, readEvidence, writeSkeleton, setManual, currentVerdict, diffPlan, applyPlanDrift,
+  reconcile, readTask, readEvidence, writeSkeleton, setManual, currentVerdict, diffPlan, applyPlanDrift, evidenceLooksForeign,
 } from './src/reconcile.js'
+import { headlineForCounts } from './src/evidence.js'
 import {
   collectFacts, rankCandidates, buildQuestion, formatCandidates,
   detectTaskKind, buildIntakeQuestions, composePrompt,
@@ -45,8 +46,10 @@ const DEFAULT_CONFIG = {
   maxScanFiles: 4000,
   probeEnabled: true,
   autoCheck: true,
-  // 自动对账要不要跑 command 证据（清单里放 pnpm test 时每轮都跑一遍很贵）
-  autoCheckCommands: true,
+  // 自动对账要不要执行清单里的 command 证据。
+  // 默认 false：自动对账是「收尾顺手核一下」，不该在无人值守时执行模型写进清单的命令；
+  // 真要跑，由模型显式调 reconcile check（那是它主动要求的），或显式配成 true。
+  autoCheckCommands: false,
   routesEnabled: true,
 }
 
@@ -126,9 +129,24 @@ export function apply(ctx, rawConfig = {}) {
       ownerSession = read?.parsed?.frontmatter?.session ?? null
       ownerRaw = read?.raw ?? null
     } catch { /* 读不到就按无属主处理 */ }
+    const callerSession = agent?.session?.id ? String(agent.session.id) : null
+    // 工作区级的 TASK.md 可能属于**另一个会话的任务**。对别人的清单执行证据、重写勾选/证据文件
+    // 都是破坏性的，所以这里必须先校验属主：不是自己的清单就拒绝，只允许只读 status。
+    if (ownerSession && callerSession && String(ownerSession) !== callerSession) {
+      log('warn', 'check refused: foreign task', { owner: String(ownerSession) })
+      return {
+        ok: false,
+        code: 'FOREIGN_TASK',
+        headline: null,
+        summary: null,
+        warnings: [],
+        message: `这份清单属于另一个会话（session: ${ownerSession}），不能在这里对它执行证据或改写。`
+          + ' 只读查看用 action=status；确实要在本会话接管，就让用户在面板确认或先用 action=open 带 force:true 重新建一份。',
+      }
+    }
     if (!ownerSession) {
       // 老清单没有属主：谁先对账就写进 frontmatter，归谁显示（只写一次，其他会话之后看不到）
-      const sessionId = agent?.session?.id ? String(agent.session.id) : null
+      const sessionId = callerSession
       if (sessionId && ownerRaw) {
         const claimed = claimPlan(ownerRaw, sessionId)
         if (claimed.changed) {
@@ -142,7 +160,7 @@ export function apply(ctx, rawConfig = {}) {
         }
       }
       checkedEntry.mine = true
-    } else if (String(ownerSession) === String(agent?.session?.id)) {
+    } else if (String(ownerSession) === callerSession) {
       checkedEntry.mine = true
     }
     if (skipCommands) io.skipCommands = true
@@ -249,6 +267,10 @@ export function apply(ctx, rawConfig = {}) {
     try {
       evidence = (await readEvidence(io)).data
     } catch { /* 同上 */ }
+    // evidence.json 只该由插件写；writer 对不上说明被人手改过（以前这个标记永远是 false，是个空承诺）
+    if (evidence && typeof evidence === 'object') {
+      entry.tampered = evidenceLooksForeign(evidence)
+    }
     let verdicts = null
     let headline = null
     if (task) {
@@ -316,7 +338,6 @@ export function apply(ctx, rawConfig = {}) {
       needsSkeleton: needsSkeletonNow,
       autoSkeleton: entry.autoSkeleton ?? null,
       reworkCount: entry.reworkCount ?? 0,
-      quality: verdicts?.report?.quality ?? null,
       score: entry.score ?? null,
       probe: entry.probe ?? null,
       // 本会话是否真的用过交账（工具调用/对账）。用于 UI 决定要不要渲染收尾行，
@@ -422,6 +443,14 @@ export function apply(ctx, rawConfig = {}) {
           }])
         }
         stateOf(agent.session?.id).mine = true
+        // 新清单 = 新账本：上一份清单的人工确认、漂移基准、旧判定都不该跟过来
+        // （以前不清：同会话开第二份清单时，A1/A2 编号会复用上一份的「我确认通过」）
+        const entryForOpen = stateOf(agent.session?.id)
+        entryForOpen.manual = {}
+        entryForOpen.originalPlan = null
+        entryForOpen.verdict = null
+        entryForOpen.tampered = false
+        entryForOpen.dirty = false
         const items = Array.isArray(args?.items) ? args.items : []
         const normalized = items
           .filter((it) => it && typeof it.text === 'string' && typeof it.evidence === 'string')
@@ -735,6 +764,12 @@ export function apply(ctx, rawConfig = {}) {
             })
             if (shouldCreate) {
               entry.mine = true
+              // 新骨架 = 新账本：上一份清单的人工确认/漂移基准/旧判定都不带过来
+              entry.manual = {}
+              entry.originalPlan = null
+              entry.verdict = null
+              entry.tampered = false
+              entry.dirty = false
               const written = await writeSkeleton(io, {
                 slug: slugOf(text),
                 created: new Date().toISOString(),
@@ -820,7 +855,8 @@ export function apply(ctx, rawConfig = {}) {
     // 否则质量检查会判 0 条 + 漂移会判「全部被删」，把好好的结果全降级成未验证。
     if (!parsed) {
       const list = Array.isArray(results) ? results : []
-      const unmet = list.filter((item) => item.verdict !== 'pass').length
+      const fail = list.filter((item) => item.verdict === 'fail').length
+      const unverified = list.filter((item) => item.verdict === 'unverified').length
       return {
         results: list,
         drift: { edited: [], removed: [], added: [], count: 0 },
@@ -828,8 +864,8 @@ export function apply(ctx, rawConfig = {}) {
         confirmed: true,
         downgraded: [],
         changed: false,
-        headline: `未达标：${unmet} 项`,
-        summary: { total: list.length, pass: list.length - unmet, unmet },
+        headline: headlineForCounts(fail, unverified),
+        summary: { total: list.length, pass: list.length - fail - unverified, fail, unverified, unmet: fail },
       }
     }
     const fingerprints = (parsed?.items ?? []).map((item) => ({
@@ -851,7 +887,8 @@ export function apply(ctx, rawConfig = {}) {
         reason: '清单还没经你确认：确认之后才开始计分',
       }))
     }
-    const unmet = list.filter((item) => item.verdict !== 'pass').length
+    const fail = list.filter((item) => item.verdict === 'fail').length
+    const unverified = list.filter((item) => item.verdict === 'unverified').length
     return {
       results: list,
       drift,
@@ -859,8 +896,8 @@ export function apply(ctx, rawConfig = {}) {
       confirmed,
       downgraded: [...drifted.downgraded, ...gated.downgraded],
       changed: drifted.changed || gated.changed || !confirmed,
-      headline: `未达标：${unmet} 项`,
-      summary: { total: list.length, pass: list.length - unmet, unmet },
+      headline: headlineForCounts(fail, unverified),
+      summary: { total: list.length, pass: list.length - fail - unverified, fail, unverified, unmet: fail },
     }
   }
 
@@ -887,8 +924,18 @@ export function apply(ctx, rawConfig = {}) {
         const io = ioFor(agent)
         const read = await readTask(io)
         if (!read) return
-        log('info', 'auto-check start', { skipCommands: config.autoCheckCommands === false })
-        await runCheck(agent, { skipCommands: config.autoCheckCommands === false })
+        // 别人的清单不碰：连自动对账都不该去执行别的任务的命令
+        const owner = read.parsed?.frontmatter?.session ?? null
+        const self = agent.session?.id ? String(agent.session.id) : null
+        if (owner && self && String(owner) !== self) {
+          log('info', 'auto-check skipped', { reason: 'foreign task' })
+          return
+        }
+        // 默认只核 file/manual，不自动执行清单里的 command 证据（那等于无人值守地跑模型写下的命令）。
+        // 要开就显式配 autoCheckCommands: true。
+        const skipCommands = config.autoCheckCommands !== true
+        log('info', 'auto-check start', { skipCommands })
+        await runCheck(agent, { skipCommands })
       } catch (error) {
         ctx.logger?.warn?.(`dsh-reconcile: 收尾对账失败：${error?.message ?? error}`)
       }

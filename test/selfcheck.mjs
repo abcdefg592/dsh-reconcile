@@ -321,7 +321,7 @@ ambiguity: 82
     assert.equal(r.evidence.exitCode, 1)
     assert.match(r.evidence.hint, /3 failed/)
     const report = formatReport([r])
-    assert.equal(report.lines[0], '对账：0/1 通过，未达标 1 项')
+    assert.equal(report.lines[0], '对账：0/1 通过，未通过 1 项，未验证 0 项')
     assert.match(report.lines[1], /✗ A4 单测通过 —— command `pnpm test` 退出码 1（3 failed）/)
     assert.equal(report.headline, '未达标：1 项')
   })
@@ -430,8 +430,8 @@ ambiguity: 82
     assert.equal(summary.unmet, 2)
     assert.equal(summary.manual, 1)
     const report = formatReport(results)
-    assert.equal(report.lines[0], '对账：1/3 通过，未达标 2 项')
-    assert.equal(report.headline, '未达标：2 项')
+    assert.equal(report.lines[0], '对账：1/3 通过，未通过 1 项，未验证 1 项')
+    assert.equal(report.headline, '未达标：1 项 · 未验证 1 项')
     assert.equal(report.lines.length, 3, 'manual 只占 1/3，不该出质量告警')
   })
 
@@ -514,7 +514,7 @@ ambiguity: 82
     assert.equal(evidence.summary.pass, 1)
     assert.equal(evidence.summary.unmet, 2)
     assert.equal(evidence.summary.manual, 1)
-    assert.equal(evidence.headline, '未达标：2 项')
+    assert.equal(evidence.headline, '未达标：1 项 · 未验证 1 项')
     assert.ok(evidence.planDigest)
     for (const item of Object.values(evidence.items)) assert.ok(item.digest, '每条都要有 digest')
     // TASK.md 的勾选被回写
@@ -540,7 +540,7 @@ ambiguity: 82
     const after = JSON.parse(io.files.get('C:/w/TASK.evidence.json'))
     assert.equal(after.writer, WRITER)
     assert.equal(after.summary.unmet, 3, 'A1 命令失败、A2 断言失败、A3 manual 未验证')
-    assert.equal(result.headline, '未达标：3 项')
+    assert.equal(result.headline, '未达标：2 项 · 未验证 1 项')
     assert.notEqual(after.planDigest, 'x')
   })
 

@@ -302,15 +302,30 @@ export function formatUnmet(result) {
 export function formatReport(results) {
   const summary = summarize(results)
   const unmet = results.filter((r) => r.verdict !== VERDICTS.PASS)
-  const lines = [`对账：${summary.pass}/${summary.total} 通过，未达标 ${unmet.length} 项`]
+  const headline = headlineForCounts(summary.fail, summary.unverified)
+  const lines = [
+    `对账：${summary.pass}/${summary.total} 通过，未通过 ${summary.fail} 项，未验证 ${summary.unverified} 项`,
+  ]
   for (const r of unmet) lines.push(formatUnmet(r))
   const quality = qualityWarning(summary)
   if (quality) lines.push(`⚠ ${quality}`)
-  return { lines, headline: `未达标：${unmet.length} 项`, summary, quality }
+  return { lines, headline, summary, quality }
 }
 
 /** 最终答复里那一行。N>0 时附上可展开的全部项。 */
+/**
+ * 收尾那一行：**未通过**和**未验证**必须分开报。
+ * 以前把两者都算进「未达标：N 项」，导致「命令没跑成 / 待你确认 / 只读沙箱」看起来像「做错了」，
+ * 用户两三次之后就会永久无视这一行——那是这个插件最怕的失效模式。
+ */
+export function headlineForCounts(fail, unverified) {
+  if (fail > 0 && unverified > 0) return `未达标：${fail} 项 · 未验证 ${unverified} 项`
+  if (fail > 0) return `未达标：${fail} 项`
+  if (unverified > 0) return `未达标：0 项 · 未验证 ${unverified} 项`
+  return '未达标：0 项'
+}
+
 export function headlineFor(results) {
   const summary = summarize(results)
-  return summary.unmet > 0 ? `未达标：${summary.unmet} 项` : '未达标：0 项'
+  return headlineForCounts(summary.fail, summary.unverified)
 }

@@ -141,6 +141,11 @@ export function rankCandidates(request, facts) {
     if (/页面|page|界面|首页/iu.test(request) && /(^|\/)(pages|app|views|screens)\//iu.test(entry.path)) affinity += 3
     if (/数据|表格|df|数据表/iu.test(request) && /\.(csv|tsv|json|xlsx?|parquet)$/iu.test(entry.path)) affinity += 3
     if (entry.evidence.length === 0) continue
+    // 相关性门槛（这条以前漏了，导致「最近改过的三个文件」被当成候选）：
+    // 「最近改过 / 最近提交」只能说明它新，不能说明它就是用户说的那个东西。
+    // 必须有真正的相关性证据：请求字面命中（affinity > 0），或本会话里用户确实引用过它。
+    const relevant = affinity > 0 || entry.sources.has('session')
+    if (!relevant) continue
     const total = entry.score + affinity
     if (total <= 0) continue
     out.push({ ...entry, score: total, affinity, sources: [...entry.sources] })

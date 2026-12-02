@@ -8,8 +8,11 @@
         deicticEscalation: true
         logScores: true
         scoreLogMode: threshold
-        # 写操作 gate 默认关（与 DEFAULT_CONFIG / README 一致）。
-        # 打开后：含糊度进 panel 档的写操作会先被挡住，直到 probe_intent action=ask 问过一次，
+        # 写操作 gate 默认关（与 DEFAULT_CONFIG / README 一致）：
+        # 打开后，含糊度进 panel 档的写操作会先被挡住，直到 probe_intent action=ask 问过一次，
         # 或用户下一条输入重新打分。
         gateWrites: false
         commandTimeoutMs: 120000
+        # 收尾自动对账是否执行清单里的 command 证据。默认 false：
+        # 自动对账只核文件断言与人工确认，命令由模型显式 reconcile check 时才跑。
+        autoCheckCommands: false

@@ -10,7 +10,7 @@ import {
   TASK_FILE, EVIDENCE_FILE, VERDICTS, normalizeNewlines, parseTask, planDigest, itemDigest,
   applyVerdicts, skeleton, hasRealItems, isPlaceholderItem,
 } from './taskfile.js'
-import { judgeAll, summarize, formatReport, headlineFor } from './evidence.js'
+import { judgeAll, summarize, formatReport, headlineFor, headlineForCounts } from './evidence.js'
 
 export const WRITER = 'dsh-reconcile/1.0.0'
 export const EVIDENCE_VERSION = 1
@@ -92,11 +92,20 @@ export function overlay(parsed, evidence, { cwd } = {}) {
   return { verdicts, planDigest: currentDigest, evidenceIsForThisPlan, checkedAt: evidence?.checkedAt ?? null, cwd }
 }
 
-/** 从 verdicts 得到给最终答复的那一行。 */
+/** evidence.json 只该由插件写：writer 对不上说明被人手改过。 */
+export function evidenceLooksForeign(data) {
+  if (!data || typeof data !== 'object') return false
+  return data.writer !== WRITER
+}
+
+/**
+ * 从 verdicts 得到给最终答复的那一行（未通过 / 未验证分开报）。
+ */
 export function headlineFromVerdicts(verdicts) {
   const list = Object.values(verdicts)
-  const unmet = list.filter((v) => v.verdict !== VERDICTS.PASS)
-  return `未达标：${unmet.length} 项`
+  const fail = list.filter((v) => v.verdict === VERDICTS.FAIL).length
+  const unverified = list.filter((v) => v.verdict === VERDICTS.UNVERIFIED).length
+  return headlineForCounts(fail, unverified)
 }
 
 /**

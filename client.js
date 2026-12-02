@@ -202,6 +202,7 @@ function formatScore(result) {
     const zh = {
       title: '交账',
       unmetLine: '未达标',
+      unverifiedLabel: '未验证',
       unitItem: '项',
       ledgerPrefix: '对账',
       pass: '通过',
@@ -246,6 +247,7 @@ function formatScore(result) {
     const en = {
       title: 'Reconcile',
       unmetLine: 'Unmet',
+      unverifiedLabel: 'unverified',
       unitItem: 'item(s)',
       ledgerPrefix: 'Ledger',
       pass: 'pass',
@@ -583,8 +585,15 @@ function formatScore(result) {
       const passed = total - unmet.length
       const zeroMet = total > 0 && unmet.length === 0 && !needsSkeleton
 
+      const failCount = results.filter((r) => r.verdict === 'fail').length
+      const unverifiedCount = results.filter((r) => r.verdict === 'unverified').length
+      // 未通过 / 未验证分开报：服务端已经算好 split 文案，优先用它；
+      // 本地只做兜底（老服务端没有 headline 时）。
       const headline = task
-        ? (needsSkeleton ? '未达标：清单未建' : `${t('unmetLine')}：${unmet.length} ${t('unitItem')}`)
+        ? (needsSkeleton
+          ? '未达标：清单未建'
+          : (state.headline || `${t('unmetLine')}：${failCount} ${t('unitItem')}`
+            + (unverifiedCount > 0 ? ` · ${t('unverifiedLabel')} ${unverifiedCount} ${t('unitItem')}` : '')))
         : `${t('scoreLabel')} ${state.score?.raw ?? 0}`
 
       return h('div', { style: S.wrap, 'data-dsh-plugin': 'dsh-reconcile' },
