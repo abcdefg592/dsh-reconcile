@@ -295,6 +295,25 @@ export function openConflict(existing, next) {
 }
 
 /**
+ * 给「没有属主」的老清单补一行 `session:` —— 谁先对它对账，就归谁显示。
+ * 这样别的会话即使也 check 过同一份清单，也不会把这条收尾行显示到自己头上。
+ */
+export function claimPlan(markdown, sessionId) {
+  const id = String(sessionId ?? '').trim()
+  if (id === '') return { markdown, changed: false }
+  const lines = normalizeNewlines(markdown).split('\n')
+  if (lines.length === 0 || !RE_FM.test(lines[0])) return { markdown, changed: false }
+  let end = -1
+  for (let i = 1; i < lines.length; i++) if (RE_FM.test(lines[i])) { end = i; break }
+  if (end < 0) return { markdown, changed: false }
+  for (let i = 1; i < end; i++) {
+    if (/^\s*session\s*:/iu.test(lines[i])) return { markdown, changed: false }
+  }
+  lines.splice(end, 0, `session: ${id}`)
+  return { markdown: lines.join('\n'), changed: true }
+}
+
+/**
  * 清单确认状态。
  * - 前置区没有 `confirmed:` 行 = 老清单，按**已确认**处理（不追溯打扰）
  * - `confirmed: false` = 新建清单，等待用户点确认

@@ -15,7 +15,7 @@ import { randomUUID, createHash } from 'node:crypto'
 
 import { scoreRequest, formatScore, textSimilarity } from './src/ambiguity.js'
 import {
-  TASK_FILE, EVIDENCE_FILE, VERDICTS, parseTask, skeleton, needsSkeleton, hasRealItems, openConflict, itemDigest,
+  TASK_FILE, EVIDENCE_FILE, VERDICTS, parseTask, skeleton, needsSkeleton, hasRealItems, openConflict, itemDigest, claimPlan,
   isPlanConfirmed, confirmPlan,
 } from './src/taskfile.js'
 import {
@@ -120,10 +120,31 @@ export function apply(ctx, rawConfig = {}) {
     // 只有真正对过账的会话才拥有这份清单的收尾行；但如果清单已经记了属主会话（前置区 session:），
     // 别的会话即使对了一次账也不接管显示权 —— 否则同工作区两个会话会互相看到对方的任务。
     let ownerSession = null
+    let ownerRaw = null
     try {
-      ownerSession = (await readTask(io))?.parsed?.frontmatter?.session ?? null
+      const read = await readTask(io)
+      ownerSession = read?.parsed?.frontmatter?.session ?? null
+      ownerRaw = read?.raw ?? null
     } catch { /* 读不到就按无属主处理 */ }
-    if (!ownerSession || String(ownerSession) === String(agent?.session?.id)) checkedEntry.mine = true
+    if (!ownerSession) {
+      // 老清单没有属主：谁先对账就写进 frontmatter，归谁显示（只写一次，其他会话之后看不到）
+      const sessionId = agent?.session?.id ? String(agent.session.id) : null
+      if (sessionId && ownerRaw) {
+        const claimed = claimPlan(ownerRaw, sessionId)
+        if (claimed.changed) {
+          try {
+            await io.writeText(io.join(io.cwd, TASK_FILE), claimed.markdown)
+            ownerSession = sessionId
+            log('info', 'plan ownership claimed', { sessionId })
+          } catch { /* 写不进去就只当作本次显示 */ }
+        } else {
+          ownerSession = sessionId
+        }
+      }
+      checkedEntry.mine = true
+    } else if (String(ownerSession) === String(agent?.session?.id)) {
+      checkedEntry.mine = true
+    }
     if (skipCommands) io.skipCommands = true
     const result = await reconcile(io)
     const entry = stateOf(agent?.session?.id)

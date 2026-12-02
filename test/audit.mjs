@@ -12,7 +12,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 
-import { skeleton, parseTask, applyVerdicts, openConflict, itemDigest, isPlanConfirmed, confirmPlan } from '../src/taskfile.js'
+import { skeleton, parseTask, applyVerdicts, openConflict, itemDigest, isPlanConfirmed, confirmPlan, claimPlan } from '../src/taskfile.js'
 import { diffPlan, applyPlanDrift } from '../src/reconcile.js'
 import { checkPlanQuality, applyQualityGates } from '../src/quality.js'
 
@@ -308,6 +308,35 @@ check('老清单没有 confirmed 行 → 按已确认处理（不追溯打扰）
 check('确认只能由面板触发（模型没有对应工具动作）', () => {
   assert.match(indexSource, /confirmPlan\(read\.raw/, '缺少确认路由实现')
   assert.ok(!/enum: \[[^\]]*'confirm'/u.test(indexSource), '工具动作里不该出现 confirm（否则模型能自己确认）')
+})
+
+check('GB / TB 等单位也算可判定锚点（真 bug 回归：0.5 GB 曾被拒）', () => {
+  const parsed = parseTask(skeleton({
+    slug: 't',
+    created: 'x',
+    items: [
+      { id: 'A1', text: '用户临时目录清理后占用小于 2 GB', evidence: 'command `echo 1`' },
+      { id: 'A2', text: 'C 盘回收站占用小于 0.5 GB', evidence: 'command `echo 1`' },
+      { id: 'A4', text: '清理后 C 盘可用空间不低于 85 GB', evidence: 'command `echo 1`' },
+    ],
+  }))
+  const quality = checkPlanQuality(parsed)
+  assert.equal(quality.ok, true, quality.blocking.map((b) => b.message).join('；'))
+})
+
+/* ---------------------- 老清单的属主认领 ---------------------- */
+console.log('老清单属主认领：')
+check('没有 session 行时写入属主，只写一次', () => {
+  const md = skeleton({ slug: 't', created: 'x', items: [{ id: 'A1', text: '首页在 375px 下没有横向滚动', evidence: 'command `echo 1`' }] })
+  const first = claimPlan(md, 'session-a')
+  assert.equal(first.changed, true)
+  assert.equal(parseTask(first.markdown).frontmatter.session, 'session-a')
+})
+check('已有属主时不会被别的会话抢走', () => {
+  const md = skeleton({ slug: 't', created: 'x', session: 'session-a', items: [{ id: 'A1', text: '首页在 375px 下没有横向滚动', evidence: 'command `echo 1`' }] })
+  const second = claimPlan(md, 'session-b')
+  assert.equal(second.changed, false)
+  assert.equal(parseTask(second.markdown).frontmatter.session, 'session-a')
 })
 
 /* -------------------------- 反骚扰护栏 -------------------------- */

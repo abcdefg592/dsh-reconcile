@@ -659,7 +659,11 @@ function formatScore(result) {
             )),
           )
           : null,
-        state.quality ? h('div', { style: { color: T.muted, fontSize: 11.5 } }, `⚠ ${state.quality}`) : null,
+        // 清单质量摘要已经在上面那枚 chip 里了；这里不要直接插值 quality 对象（会渲染成 [object Object]）
+        task && state.quality && state.quality.ok === false && state.quality.blocking?.length > 3
+          ? h('div', { style: { color: T.muted, fontSize: 11.5 } },
+            `⚠ 清单质量不合格：另有 ${state.quality.blocking.length - 3} 条问题（见上方）`)
+          : null,
         task
           ? h('div', { style: { ...S.row, marginTop: 2 } },
             unmet.length > 3
