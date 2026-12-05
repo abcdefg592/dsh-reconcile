@@ -11,8 +11,11 @@ import {
   applyVerdicts, skeleton, hasRealItems, isPlaceholderItem,
 } from './taskfile.js'
 import { judgeAll, summarize, formatReport, headlineFor, headlineForCounts } from './evidence.js'
+import { createRequire } from 'node:module'
 
-export const WRITER = 'dsh-reconcile/1.0.0'
+const require = createRequire(import.meta.url)
+// writer 要承载版本号：格式真的变了，读 evidence 的一方能立刻分辨是新格式还是旧格式。
+export const WRITER = `dsh-reconcile/${require('../package.json').version}`
 export const EVIDENCE_VERSION = 1
 
 function emptyEvidence(meta = {}) {
@@ -25,7 +28,8 @@ function emptyEvidence(meta = {}) {
     planDigest: meta.planDigest ?? null,
     items: {},
     /** 仅供阅读的镜像：判定从不读它（见 reconcile() 里的说明）。 */
-    manualDecisionsFromUi: {},
+    // 只作审计留痕：判定只认进程内存（judgeItem 不读 evidence 里的 manual 记录，否则模型可伪造）
+  manualAudit: {},
     summary: { total: 0, pass: 0, fail: 0, unverified: 0, unmet: 0 },
     headline: '未达标：0 项',
   }
@@ -318,7 +322,7 @@ export async function reconcile(io) {
   const checkedAt = new Date(io.now?.() ?? Date.now()).toISOString()
   const digest = planDigest(parsed)
   const evidence = emptyEvidence({ task: parsed.frontmatter?.task ?? null, cwd: io.cwd, checkedAt, planDigest: digest })
-  evidence.manualDecisionsFromUi = manualDecisions
+  evidence.manualAudit = manualDecisions
   for (const result of results) {
     const item = parsed.items.find((it) => it.id === result.id)
     evidence.items[result.id] = {
@@ -411,8 +415,8 @@ export async function setManual(io, itemId, verdict, note, { confirmPlanChange =
     data.planChangeDecisions = data.planChangeDecisions ?? {}
     data.planChangeDecisions[itemId] = decision
   } else {
-    data.manualDecisionsFromUi = data.manualDecisionsFromUi ?? {}
-    data.manualDecisionsFromUi[itemId] = decision
+    data.manualAudit = data.manualAudit ?? {}
+    data.manualAudit[itemId] = decision
   }
   await io.writeText(io.join(io.cwd, EVIDENCE_FILE), `${JSON.stringify(data, null, 2)}\n`)
   return { ok: true, itemId, verdict, decision, planChange: Boolean(confirmPlanChange) }

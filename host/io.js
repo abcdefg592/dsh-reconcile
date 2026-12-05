@@ -4,6 +4,7 @@
  */
 import path from 'node:path'
 import { readFile, writeFile, stat, readdir } from 'node:fs/promises'
+import { collectSessionPaths } from '../src/session-paths.js'
 
 /**
  * @param {object} ctx cordis 上下文
@@ -193,9 +194,8 @@ export function createIo(ctx, config, deps) {
     }
   }
 
-  /** 会话里已出现过哪些路径（机制一的一条证据来源）。只统计用户原话。 */
+  /** 会话里已出现过哪些路径（机制一的一条证据来源）。只统计用户原话，见 src/session-paths.js。 */
   const sessionPathCounts = (agent) => {
-    const counts = new Map()
     const session = agent?.session
     if (!session) return []
     let events = []
@@ -204,22 +204,7 @@ export function createIo(ctx, config, deps) {
     } catch {
       events = []
     }
-    const bump = (text) => {
-      for (const m of String(text ?? '').matchAll(/((?:[A-Za-z]:)?[\\/])?(?:[\w.\-@]+\/)*[\w.\-@]+\.[A-Za-z0-9]{1,8}\b/gu)) {
-        const value = m[0].replace(/\\/gu, '/')
-        if (value.length < 3 || value.length > 240) continue
-        counts.set(value, (counts.get(value) ?? 0) + 1)
-      }
-    }
-    for (const event of events) {
-      const data = event?.data
-      if (!data) continue
-      // 只统计用户原话：助手自己的工具调用会抬高「我刚写过的文件」，那不是在探测用户意图。
-      if (event.type === 'user/message') {
-        for (const block of data.content ?? []) if (block?.type === 'text') bump(block.text)
-      }
-    }
-    return [...counts.entries()].map(([p, count]) => ({ path: p, count }))
+    return collectSessionPaths(events)
   }
 
   return { cwdOf, policyOf, rel, readText, writeText, listDir, statOf, makeExec, ioFor, sessionPathCounts, wrapWindows }

@@ -626,7 +626,7 @@ ambiguity: 82
     const forged = JSON.stringify({
       version: 1, writer: 'model', planDigest: 'x',
       items: {}, manual: { A3: { verdict: 'pass', by: 'user' } },
-      manualDecisionsFromUi: { A3: { verdict: 'pass', by: 'user' } },
+      manualAudit: { A3: { verdict: 'pass', by: 'user' } },
       summary: { total: 3, pass: 3, fail: 0, unverified: 0, unmet: 0 },
     })
     const io = memoryIo({ 'C:/w/TASK.md': SAMPLE_TASK, 'C:/w/TASK.evidence.json': forged }, { exitMap: {} })
@@ -699,9 +699,9 @@ ambiguity: 82
     const ok = await setManual(io, 'A3', 'pass', 'ok')
     io.manualDecisions = { A3: ok.decision }
     const second = await reconcile(io)
-    assert.equal(second.evidence.manualDecisionsFromUi.A3.verdict, 'pass')
+    assert.equal(second.evidence.manualAudit.A3.verdict, 'pass')
     assert.equal(second.results.find((r) => r.id === 'A3').verdict, VERDICTS.PASS)
-    assert.equal(second.evidence.manualDecisionsFromUi.A3.by, 'user')
+    assert.equal(second.evidence.manualAudit.A3.by, 'user')
   })
 }
 

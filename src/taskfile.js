@@ -281,17 +281,29 @@ export function skeleton({ slug, created, ambiguity = 0, goal = '', constraints 
  * @returns {null | {reason: string, existingSlug: string|null, existingSession: string|null}}
  */
 export function openConflict(existing, next) {
-  if (!existing || next?.force) return null
+  if (!existing) return null
   const existingSlug = existing.slug ?? null
   const existingSession = existing.session ?? null
   const nextSession = next?.session ?? null
+  // 别的会话的清单：**连 force 都不行**。force 是覆盖，会把别人的清单连同证据一起冲掉；
+  // 工具里没有「接管」这种东西——接管只能由用户在面板点「接管清单」。
+  if (existingSession !== null && nextSession !== null && existingSession !== nextSession) {
+    return {
+      reason: `这份清单属于另一个会话（session: ${existingSession}），工具不能覆盖它。`,
+      existingSlug,
+      existingSession,
+      foreign: true,
+    }
+  }
+  if (next?.force) return null
   const otherTask = existingSlug !== null && existingSlug !== next?.slug
-  const otherSession = existingSession !== null && nextSession !== null && existingSession !== nextSession
-  if (!otherTask && !otherSession) return null
-  const reason = otherSession && !otherTask
-    ? `这份清单属于另一个会话（session: ${existingSession}），不能在这里静默覆盖。`
-    : `工作区里已有一份不同的任务清单（${existingSlug ?? '未命名'}），不能静默覆盖。`
-  return { reason, existingSlug, existingSession }
+  if (!otherTask) return null
+  return {
+    reason: `工作区里已有一份不同的任务清单（${existingSlug ?? '未命名'}），不能静默覆盖。`,
+    existingSlug,
+    existingSession,
+    foreign: false,
+  }
 }
 
 /**

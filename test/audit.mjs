@@ -13,7 +13,9 @@ import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 
 import { skeleton, parseTask, applyVerdicts, openConflict, itemDigest, isPlanConfirmed, confirmPlan, claimPlan } from '../src/taskfile.js'
-import { diffPlan, applyPlanDrift, evidenceLooksForeign, classifyTaskOwner } from '../src/reconcile.js'
+import { diffPlan, applyPlanDrift, evidenceLooksForeign, classifyTaskOwner, WRITER } from '../src/reconcile.js'
+import { rankCandidates } from '../src/probe.js'
+import { collectSessionPaths } from '../src/session-paths.js'
 import { headlineForCounts } from '../src/evidence.js'
 import { checkPlanQuality, applyQualityGates } from '../src/quality.js'
 
@@ -52,8 +54,11 @@ check('别的会话 → 拒绝并点名会话', () => {
   assert.match(conflict.reason, /另一个会话/)
   assert.equal(conflict.existingSession, 's-other')
 })
-check('带 force:true → 允许覆盖', () => {
-  assert.equal(openConflict({ slug: 'other', session: 's-other' }, { slug: 'mine', session: 's1', force: true }), null)
+check('force:true 只能覆盖**本会话**的任务，不能覆盖别人会话的', () => {
+  assert.equal(openConflict({ slug: 'other', session: 's1' }, { slug: 'mine', session: 's1', force: true }), null)
+  const foreign = openConflict({ slug: 'other', session: 's-other' }, { slug: 'mine', session: 's1', force: true })
+  assert.ok(foreign, 'foreign 清单即使 force 也必须拒绝')
+  assert.equal(foreign.foreign, true)
 })
 check('老清单没有 session 字段 → 按任务名判断，不误报会话冲突', () => {
   assert.equal(openConflict({ slug: 'mine', session: null }, { slug: 'mine', session: 's1' }), null)
@@ -362,8 +367,7 @@ check('未通过 / 未验证分开报（不再混成一个「未达标」数）'
   assert.equal(headlineForCounts(1, 0), '未达标：1 项')
   assert.equal(headlineForCounts(0, 0), '未达标：0 项')
 })
-check('mechanism-1：只有 mtime/git 没有相关性时不出候选', async () => {
-  const { rankCandidates } = await import('../src/probe.js')
+check('mechanism-1：只有 mtime/git 没有相关性时不出候选', () => {
   const facts = {
     now: Date.now(), gitRecent: [], gitStatus: [], sessionPaths: [], routeHints: [],
     recentByMtime: [
@@ -372,12 +376,17 @@ check('mechanism-1：只有 mtime/git 没有相关性时不出候选', async () 
     ],
   }
   assert.equal(rankCandidates('改一下那个页面', facts).length, 0, 'mtime 不能单独当相关性')
-  const withSession = { ...facts, sessionPaths: [{ path: 'src/pages/index.tsx', count: 2 }] }
-  assert.ok(rankCandidates('改一下那个页面', withSession).length > 0, '本会话引用过才算相关')
+  // 本会话提到过也不再单独成立：助手自己读过的文件也会出现在会话里（review 的 ③）
+  const withSession = { ...facts, sessionPaths: [{ path: 'test/audit.mjs', count: 2, exists: true }] }
+  assert.equal(rankCandidates('改一下那个页面', withSession).length, 0, 'session 痕迹不能单独当相关性')
+  // 请求里说了「页面」+ 工作区里真有 pages 目录 → affinity 命中，才算候选
+  const withRoute = { ...facts, routeHints: [{ path: 'src/pages/index.tsx', kind: 'page' }, { path: 'src/pages/about.tsx', kind: 'page' }] }
+  assert.ok(rankCandidates('改一下那个页面', withRoute).length > 0, '请求字面命中页面目录应当成为候选')
 })
 check('evidence.json 被外部写时能识别（tampered 不再是空承诺）', () => {
   assert.equal(evidenceLooksForeign({ writer: 'model' }), true)
-  assert.equal(evidenceLooksForeign({ writer: 'dsh-reconcile/1.0.0' }), false)
+  assert.equal(evidenceLooksForeign({ writer: WRITER }), false)
+  assert.match(WRITER, /^dsh-reconcile\/\d+\.\d+\.\d+$/, 'writer 要带包版本号（否则格式变了读不出来）')
   assert.match(indexSource, /evidenceLooksForeign\(/, 'uiState 没用上这个判定')
 })
 check('uiState 的 quality 键不再重复', () => {
@@ -404,10 +413,23 @@ check('无属主清单不会被自动认领（autoCheck 跳过）', () => {
   assert.ok(!/plan ownership claimed/.test(indexSource), '旧的无条件认领代码还在')
   assert.match(indexSource, /plan ownership adopted/, '显式接管路径缺失')
 })
-check('check 支持 adopt 显式接管，但不会绕过 FOREIGN', () => {
-  assert.match(indexSource, /adopt: \{\s*type: 'boolean'/, '工具缺少 adopt 参数')
-  assert.match(indexSource, /runCheck\(agent, \{ adopt: args\?\.adopt === true \}\)/, 'check 没把 adopt 传下去')
-  assert.match(indexSource, /runCheck\(agent, \{ adopt: true \}\)/, '面板接管路由没传 adopt')
+check('模型没有接管通道：工具里没有 adopt，只能用户点面板', () => {
+  assert.ok(!/adopt: \{/.test(indexSource), '工具 schema 里不该有 adopt（模型能自己接管=口头承诺）')
+  assert.ok(!/action=check 带 adopt:true/.test(indexSource), '拒绝消息不该教模型用 adopt')
+  assert.match(indexSource, /runCheck\(agent, \{ adopt: true \}\)/, '面板接管路由内部仍应能 adopt（仅供 host 路由）')
+})
+check('open force 不能覆盖别人会话的清单', () => {
+  const foreign = openConflict(
+    { slug: 'other', session: 'session-a' },
+    { slug: 'mine', session: 'session-b', force: true },
+  )
+  assert.ok(foreign, 'foreign 清单即使 force 也要拒绝')
+  assert.equal(foreign.foreign, true)
+  const ownTask = openConflict(
+    { slug: 'other', session: 'session-b' },
+    { slug: 'mine', session: 'session-b', force: true },
+  )
+  assert.equal(ownTask, null, '本会话内换任务 force 覆盖仍然允许')
 })
 check('skipCommands 真的透传到 judgeAll（曾经是死参数）', () => {
   const reconcileSource = readFileSync(path.join(here, '..', 'src', 'reconcile.js'), 'utf8')
@@ -428,6 +450,23 @@ check('面板有「接管清单」按钮且只走 /adopt', () => {
   assert.match(clientSource, /postJson\('\/adopt'/, '客户端没调 /adopt')
   assert.match(clientSource, /adoptPlan/, '缺少接管处理函数')
   assert.match(indexSource, /api\/dsh-reconcile\/adopt/, '缺少 /adopt 路由')
+})
+
+check('会话证据只认用户原话（工具结果 / 注入笔记 / 助手消息都不算）', () => {
+  const events = [
+    { type: 'user/message', data: { content: [{ type: 'text', text: '改一下 src/pages/index.tsx 的横向滚动' }] } },
+    { type: 'user/message', data: { content: [{ type: 'text', text: '[交账] 含糊度 55 · 建议先问，涉及 TASK.evidence.json' }] } },
+    { type: 'user/message', data: { content: [{ type: 'tool_result', content: 'x' }, { type: 'text', text: '读了 TASK.md' }] } },
+    { type: 'assistant/message', data: { content: [{ type: 'text', text: '我看了 package.json' }] } },
+    { type: 'user/message', data: { synthetic: true, content: [{ type: 'text', text: '自动注入 test/audit.mjs' }] } },
+    { type: 'user/message', data: { content: [{ type: 'text', text: '看一下 http://127.0.0.1:8080 和 127.0.0.1' }] } },
+  ]
+  const paths = collectSessionPaths(events).map((item) => item.path)
+  assert.deepEqual(paths, ['src/pages/index.tsx'], '只该留下用户自己打的那个真实路径')
+})
+check('自动对账遇到 command 清单会整轮跳过（不把绿账抹成未验证）', () => {
+  assert.match(indexSource, /command items would be downgraded/, '缺少「有命令项就跳过」分支')
+  assert.match(indexSource, /skipCommands && hasCommandItems/, '条件写错：应同时满足不跑命令 + 清单含命令项')
 })
 
 /* -------------------------- 反骚扰护栏 -------------------------- */

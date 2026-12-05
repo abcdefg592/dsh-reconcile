@@ -150,8 +150,7 @@ export function apply(ctx, rawConfig = {}) {
         summary: null,
         warnings: [],
         message: `这份清单属于另一个会话（session: ${ownerSession}），不能在这里对它执行证据或改写。`
-          + ' 只读查看用 action=status；确实要接管，请用户在会话面板点「接管清单」'
-          + '（或 action=check 带 adopt:true——那是把清单改判给本会话，不会覆盖内容）。',
+          + ' 只读查看用 action=status；接管只能由用户在会话面板点「接管清单」——工具里没有这个通道。',
       }
     }
     if (ownership === 'unclaimed') {
@@ -166,7 +165,7 @@ export function apply(ctx, rawConfig = {}) {
           summary: null,
           warnings: [],
           message: '这份 TASK.md 没有属主（可能是别的会话/更早任务留下的），本会话不自动认领、也不会替它跑证据。'
-            + ' 只读用 action=status；要在本会话接管，请用户在面板点「接管清单」，或 action=check 带 adopt:true。',
+            + ' 只读用 action=status；接管只能由用户在面板点「接管清单」——工具里没有接管通道。',
         }
       }
       // 用户显式接管：只补一行 session，不改内容
@@ -400,7 +399,7 @@ export function apply(ctx, rawConfig = {}) {
       + 'action=status 读当前清单与上次判定（只读，可用于任何清单）。'
       + '「证据: manual」的项只能由**用户**在会话面板上点「我确认通过」，模型没有给它点通过的通道。'
       + 'check 只对**本会话自己的清单**生效：属于别的会话会返回 FOREIGN_TASK，没有 session 属主会返回 UNCLAIMED_TASK'
-      + '（这类清单请让用户在面板点「接管清单」，或用 adopt:true 显式接管；不要用 open force 覆盖别人的账）。'
+      + '（这两种情况都只读 status；接管只能由用户在会话面板点「接管清单」，工具没有覆盖/接管别人清单的通道）。'
       + '只有当工作区存在 TASK.md 且这份清单属于本会话时，收工前才必须调用 action=check（纯问答/咨询不需要）。',
     parameters: {
       type: 'object',
@@ -430,12 +429,7 @@ export function apply(ctx, rawConfig = {}) {
           },
         },
         ambiguity: { type: 'number', description: 'open 时：当前含糊度（0-100），会写进前置区' },
-        force: { type: 'boolean', description: 'open 时：工作区已有别的任务/别的会话的清单时，传 true 才允许覆盖内容' },
-        adopt: {
-          type: 'boolean',
-          description: 'check 时：把**没有属主**的老清单显式接管给本会话（只补 session 行，不改内容）。'
-            + '属于别的会话（FOREIGN_TASK）不能用它绕过；那种情况要用户点「接管清单」。',
-        },
+        force: { type: 'boolean', description: 'open 时：工作区已有**同一会话**的另一个任务清单时，传 true 才允许覆盖内容（别人会话的清单永远不能覆盖）' },
       },
       required: ['action'],
     },
@@ -472,9 +466,12 @@ export function apply(ctx, rawConfig = {}) {
           return textResult([{
             ok: false,
             code: 'TASK_EXISTS',
+            foreign: Boolean(conflict.foreign),
             existingSlug: conflict.existingSlug,
             existingSession: conflict.existingSession,
-            message: `${conflict.reason} 确认要覆盖就再调一次 action=open 并带 force:true。`,
+            message: conflict.foreign
+              ? `${conflict.reason} 让用户在会话面板点「接管清单」来接管，或换一个工作区；工具里没有覆盖别人清单的通道。`
+              : `${conflict.reason} 确认要覆盖就再调一次 action=open 并带 force:true。`,
           }])
         }
         stateOf(agent.session?.id).mine = true
@@ -524,7 +521,7 @@ export function apply(ctx, rawConfig = {}) {
         }])
       }
       // check
-      const result = await runCheck(agent, { adopt: args?.adopt === true })
+      const result = await runCheck(agent)
       log('info', 'reconcile done', {
         action, ms: Date.now() - startedAt,
         ok: Boolean(result?.ok),
@@ -975,6 +972,14 @@ export function apply(ctx, rawConfig = {}) {
         // 默认只核 file/manual，不自动执行清单里的 command 证据（那等于无人值守地跑模型写下的命令）。
         // 要开就显式配 autoCheckCommands: true。
         const skipCommands = config.autoCheckCommands !== true
+        // 关键：清单里有 command 证据、这一轮又不许跑命令时，自动对账**整轮跳过**。
+        // 否则它会把上一次全量对账的「通过」覆盖成「未验证」，连勾选和 status 一起抹掉——
+        // 任务做完之后再写一次文件，插件就亲手把绿色证明擦掉（review 里的 ①）。
+        const hasCommandItems = (read.parsed?.items ?? []).some((item) => item.evidence?.kind === 'command')
+        if (skipCommands && hasCommandItems) {
+          log('info', 'auto-check skipped', { reason: 'command items would be downgraded（保留上一次对账结果）' })
+          return
+        }
         log('info', 'auto-check start', { skipCommands })
         await runCheck(agent, { skipCommands })
       } catch (error) {
