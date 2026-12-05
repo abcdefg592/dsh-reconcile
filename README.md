@@ -242,6 +242,8 @@ node test/client-smoke.mjs # 客户端冒烟：桩 React 里真渲染三个组�
 当前：**自检 93/93、审计 59/59 全绿**，客户端冒烟 **17/17 场景**通过。覆盖打分表 16 项、TASK.md 解析/回写 14 项、三种证据判定 16 项、
 evidence 覆盖与防伪造 13 项、骨架与返工 4 项、跨站拒绝 8 项、候选排序 7 项、客户端打分器对拍 2 项、作用域护栏 1 项、任务维度提问 8 项。
 
+其他文档：设计说明 [docs/DETAIL.md](docs/DETAIL.md) · 市场发布 [docs/PUBLISH.md](docs/PUBLISH.md) · 各平台发布稿 [promo/launch/](promo/launch/)
+
 没有 `node` 的机器上，可以用 DSH 自带的 Electron 当 node：
 
 ```powershell
