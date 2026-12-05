@@ -1,0 +1,5 @@
+/* 演示用：故意漏掉横向滚动的隐藏规则（comment 里也不写那个属性名，否则字面断言会误通过）。 */
+.checkout {
+  display: flex;
+  min-width: 0;
+}

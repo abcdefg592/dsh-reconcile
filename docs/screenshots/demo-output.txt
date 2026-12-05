@@ -1,0 +1,14 @@
+
+交账 · demo-checkout-flow   未达标：2 项 · 未验证 1 项
+  ✗ A1   首页在 375px 下没有横向滚动
+  ✗ A2   单元测试全部通过
+  ✓ A3   构建产物包含 built 标记
+  ? A4   发布说明已由人确认
+      需要人工确认（默认未验证）
+
+对账：1/4 通过，未通过 2 项，未验证 1 项
+✗ A1 首页在 375px 下没有横向滚动 —— file `demo/fixtures/page.css` 不含「overflow-x: hidden」
+✗ A2 单元测试全部通过 —— command `node demo/fixtures/test.mjs` 退出码 1（1 failed；FAIL 金额四舍五入到分）
+✗ A4 发布说明已由人确认 —— 未验证：需要人工确认（默认未验证）
+
+（同一判定路径：src/evidence.js judgeAll；真实会话里这行由插件渲染在答复之外）

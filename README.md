@@ -1,26 +1,48 @@
 # 交账 · dsh-reconcile
 
-DeepSeek Harness 插件：**先核事实、再决定问不问、收工对账**。
+[![npm](https://img.shields.io/npm/v/dsh-reconcile)](https://www.npmjs.com/package/dsh-reconcile)
+[![license](https://img.shields.io/github/license/abcdefg592/dsh-reconcile)](LICENSE)
+[![tests](https://img.shields.io/badge/tests-93%2F93%20%2B%2059%2F59-brightgreen)](#自检离线不联网不启宿主)
 
-中文名「交账」，包名 `dsh-reconcile`（reconcile = 对账）。插件行 id 同名。
+> **给 AI 的任务收尾装一份能被复查的账。**
+> 验收清单写进 `TASK.md`，命令与文件断言由插件自己跑；模型说「做完了」不算数。
+> 它不判断你的需求对不对——判定不在模型手里，**但出题权还在模型**，所以它把清单和改动都摊在你面前。
+
+![真实对账输出（demo/check.mjs 跑出来的）](docs/screenshots/demo-terminal.gif)
+
+- **判定由插件跑**：command 退出码 / 文件断言 / 人工确认；三态只有 **通过 · 未通过 · 未验证**。
+- **收尾一行由插件渲染在答复之外**：`未达标：F 项 · 未验证 U 项`——未通过与未验证分开报，命令没跑成不会冒充「做错了」。
+- **别人的账不碰**：别人的 `TASK.md` 返回 `FOREIGN_TASK`；没有属主的老清单返回 `UNCLAIMED_TASK`，只有你在面板点「接管清单」才接管。
+- **不把绿账抹掉**：自动对账默认不执行命令；清单里有 command 项时整轮跳过，保留上一次全量对账的结果。
+
+30 秒自己跑一遍（不需要 DSH、不联网）：
+
+```bash
+node demo/check.mjs      # 用同一套判定代码跑 demo/TASK.md，打印真实对账行
+node demo/make-gif.mjs   # 重新生成上面这张图和 GIF（需要 ffmpeg）
+```
+
+安装：`dsh plugin add dsh-reconcile` · 源码 `github:abcdefg592/dsh-reconcile`
 
 ## 长什么样
+
+每个 turn 收尾时，插件在会话里单独渲染一行对账结果——这行不在模型输出里，模型没有写入通道：
+
+```
+交账 · demo-checkout-flow   未达标：2 项 · 未验证 1 项
+  ✗  A1 首页在 375px 下没有横向滚动 —— file `demo/fixtures/page.css` 不含「overflow-x: hidden」
+  ✗  A2 单元测试全部通过 —— command `node demo/fixtures/test.mjs` 退出码 1（1 failed）
+  ✓  A3 构建产物包含 built 标记
+  ?  A4 发布说明已由人确认 —— 未验证：需要人工确认
+```
 
 输入框下面实时打分。零模型调用，命中的信号逐条列出来，点一下就带证据问你：
 
 ![轻提示：含糊度 55 与分值构成](docs/screenshots/01-hint.png)
 
-点「先查再问」后，候选全部带证据（git / mtime / 本会话引用 / 页面路由），最后一项固定「我不知道，你替我定」：
+点「先查再问」后，候选全部带证据（git / 修改时间 / 页面路由），最后一项固定「我不知道，你替我定」：
 
 ![带证据的候选面板](docs/screenshots/02-candidates.png)
-
-每个 turn 收尾时，插件在会话里单独渲染一行对账结果——这行不在模型输出里，模型删不掉：
-
-```
-交账   未达标：2 项   对账：3/5 通过   [重新对账]
-✗ A2 首页 375px 无横向滚动 —— 未验证：找不到截图
-✗ A4 单测通过 —— command `pnpm test` 退出码 1（3 failed）
-```
 
 
 ---
