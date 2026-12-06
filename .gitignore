@@ -5,3 +5,8 @@
 TASK.evidence.json
 .drawai-motion/
 promo/v2/.drawai-motion/
+
+# 宣传片中间产物（可由 EAC 工程重新生成）
+demo/voice-track.wav
+demo/voice-seg/
+demo/qc/
