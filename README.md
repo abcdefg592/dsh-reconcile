@@ -166,11 +166,11 @@ node demo/make-gif.mjs   # 重新生成上面这张图和 GIF（需要 ffmpeg）
 
 ## 安装
 
-**从 npm 装（已发布 0.4.2）：**
+**从 npm 装（已发布 0.4.3）：**
 
 ```bash
 dsh plugin --profile web add dsh-reconcile
-dsh plugin --profile web add dsh-reconcile@0.4.2     # 钉版本
+dsh plugin --profile web add dsh-reconcile@0.4.3     # 钉版本
 ```
 
 npm 包页：<https://www.npmjs.com/package/dsh-reconcile>
