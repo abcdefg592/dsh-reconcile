@@ -636,7 +636,10 @@ function formatScore(result) {
               title: `改过：${(state.planDrift.edited ?? []).join('、') || '无'}；删除：${(state.planDrift.removed ?? []).join('、') || '无'}`,
             }, `${t('planEdited')} ${[...(state.planDrift.edited ?? []), ...(state.planDrift.removed ?? [])].join(',')}`)
             : null,
-          state.tampered ? h('span', { style: S.dangerBadge }, 'evidence.json 被外部改过，已忽略') : null,
+          state.tampered ? h('span', { style: S.dangerBadge, title: 'writer 不是 dsh-reconcile/*，里面的判定已按未验证展示' }, 'evidence.json 不是本插件写的，判定已忽略') : null,
+          state.evidenceLegacy
+            ? h('span', { style: { ...S.badge, color: '#E8B23A', borderColor: '#E8B23A' }, title: '升级不会让旧证据变成「伪造」，但建议重新对账一次' }, 'evidence.json 由旧版本写出，建议重新对账')
+            : null,
           state.unclaimed
             ? h('button', {
               type: 'button',
@@ -715,8 +718,13 @@ function formatScore(result) {
               type: 'button', style: S.button, disabled: busy, 'aria-busy': busy ? 'true' : undefined,
               onClick: () => { void recheck() },
             }, busy ? `⟳ ${t('checking')}` : t('recheck')),
-            verdict?.checkedAt ? h('span', { style: { color: T.muted, fontSize: 11 } },
-              new Date(verdict.checkedAt).toLocaleTimeString()) : null,
+            verdict?.checkedAt ? h('span', { style: { color: state.freshness?.stale ? '#E8B23A' : T.muted, fontSize: 11 } },
+              `${new Date(verdict.checkedAt).toLocaleDateString()} ${new Date(verdict.checkedAt).toLocaleTimeString()} · ${state.freshness?.text ?? ''}`
+                .replace(/\s+/g, ' ').trim()) : null,
+            state.freshness?.stale && verdict?.checkedAt
+              ? h('span', { style: { ...S.badge, color: '#E8B23A', borderColor: '#E8B23A' }, title: '这份账不是今天核的；过期不等于做错，但别把它当刚刚的结论' },
+                `已 ${state.freshness.days > 0 ? `${state.freshness.days} 天` : state.freshness.text} 未对账`)
+              : null,
           )
           : null,
         status

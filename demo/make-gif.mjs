@@ -12,6 +12,7 @@ import path from 'node:path'
 
 import { parseTask } from '../src/taskfile.js'
 import { judgeAll, formatReport } from '../src/evidence.js'
+import { shimExecResult, shellInvocation } from './exec-shim.mjs'
 import { spawn } from 'node:child_process'
 
 const repo = path.resolve(import.meta.dirname, '..')
@@ -28,7 +29,8 @@ const H = 720
 const task = parseTask(readFileSync(path.join(repo, 'demo', 'TASK.md'), 'utf8'))
 const exec = async (command, options = {}) =>
   new Promise((resolve) => {
-    const child = spawn('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', command], {
+    const shell = shellInvocation(command)
+    const child = spawn(shell.file, shell.args, {
       cwd: options.cwd ?? repo,
       windowsHide: true,
     })
@@ -36,7 +38,8 @@ const exec = async (command, options = {}) =>
     let stderr = ''
     child.stdout.on('data', (chunk) => { stdout += chunk })
     child.stderr.on('data', (chunk) => { stderr += chunk })
-    child.on('close', (code) => resolve({ exitCode: code ?? 1, stdout, stderr }))
+    child.on('error', (error) => resolve(shimExecResult({ error })))
+    child.on('close', (code) => resolve(shimExecResult({ status: code ?? 1, stdout, stderr })))
   })
 const readFile = async (p) => {
   const abs = path.isAbsolute(p) ? p : path.join(repo, p)

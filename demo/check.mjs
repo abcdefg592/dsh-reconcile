@@ -12,23 +12,21 @@ import path from 'node:path'
 
 import { parseTask } from '../src/taskfile.js'
 import { judgeAll, formatReport } from '../src/evidence.js'
+import { shimExecResult, shellInvocation } from './exec-shim.mjs'
 
 const cwd = process.cwd()
 const taskPath = path.join(cwd, 'demo', 'TASK.md')
 const task = parseTask(readFileSync(taskPath, 'utf8'))
 
-/** 和 host/io.js 的 makeExec 同形状：返回 { exitCode, stdout, stderr }。 */
+/** 和 host/io.js 的 makeExec 同形状；spawn 失败走 blocked（判未验证），不是「退出码 1」。 */
 const exec = async (command, options = {}) => {
-  const result = spawnSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', command], {
+  const shell = shellInvocation(command)
+  const result = spawnSync(shell.file, shell.args, {
     cwd: options.cwd ?? cwd,
     encoding: 'utf8',
     timeout: options.timeoutMs ?? 60_000,
   })
-  return {
-    exitCode: result.status ?? 1,
-    stdout: result.stdout ?? '',
-    stderr: result.stderr ?? '',
-  }
+  return shimExecResult(result)
 }
 
 const readFile = async (p) => {

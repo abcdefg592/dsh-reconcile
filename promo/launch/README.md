@@ -21,7 +21,7 @@
 - 含糊度提示：`docs/screenshots/01-hint.png`
 - 候选面板：`docs/screenshots/02-candidates.png`
 - 视频封面：`promo/v2/cover-bili-1146x717.png`
-- 60s 成片：`promo/v2/jiaozhang-v2-film-1080p.mp4`
+- v3 成片（65.9s）：`promo/v3/jiaozhang-v3-promo-1080p.mp4`
 
 ## 三条硬规则（别忘）
 

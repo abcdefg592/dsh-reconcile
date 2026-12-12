@@ -1,0 +1,36 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        node: [20, 22]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Self-check
+        run: node test/selfcheck.mjs
+        shell: bash
+      - name: Audit regressions
+        run: node test/audit.mjs
+        shell: bash
+      - name: Client smoke
+        run: node test/client-smoke.mjs
+        shell: bash
+      - name: Intake acceptance
+        run: node test/acceptance-intake.mjs
+        shell: bash
+      - name: Demo (same judgeAll path, no DSH needed)
+        run: node demo/check.mjs
+        shell: bash

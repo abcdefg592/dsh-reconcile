@@ -20,9 +20,10 @@ import {
 } from './src/taskfile.js'
 import {
   reconcile, readTask, readEvidence, writeSkeleton, setManual, currentVerdict, diffPlan, applyPlanDrift, evidenceLooksForeign,
-  classifyTaskOwner, rewriteCheckboxes,
+  classifyTaskOwner, rewriteCheckboxes, evidenceWriterKind,
 } from './src/reconcile.js'
 import { headlineForCounts } from './src/evidence.js'
+import { describeAge } from './src/freshness.js'
 import {
   collectFacts, rankCandidates, buildQuestion, formatCandidates,
   detectTaskKind, buildIntakeQuestions, composePrompt,
@@ -292,10 +293,12 @@ export function apply(ctx, rawConfig = {}) {
     try {
       evidence = (await readEvidence(io)).data
     } catch { /* 同上 */ }
-    // evidence.json 只该由插件写；writer 对不上说明被人手改过（以前这个标记永远是 false，是个空承诺）
-    if (evidence && typeof evidence === 'object') {
-      entry.tampered = evidenceLooksForeign(evidence)
-    }
+    // evidence.json 只该由插件写。注意区分三种「对不上」：
+    //   legacy = 旧版本写的（升级，不是篡改）→ 提示重新对账，不报警
+    //   foreign = 不是本插件写的 / writer 缺失 → 判定不可信，状态里一律按未验证展示
+    const writerKind = evidenceWriterKind(evidence)
+    entry.tampered = writerKind === 'foreign'
+    entry.evidenceLegacy = writerKind === 'legacy'
     let verdicts = null
     let headline = null
     if (task) {
@@ -373,6 +376,11 @@ export function apply(ctx, rawConfig = {}) {
       mine: Boolean(entry.mine),
       taskSession: task?.frontmatter?.session ? String(task.frontmatter.session) : null,
       tampered: Boolean(entry.tampered),
+      // 旧版本写出的 evidence：可信但建议重跑，不当成篡改报警
+      evidenceLegacy: Boolean(entry.evidenceLegacy),
+      checkedAt: verdicts?.checkedAt ?? null,
+      // 绿账最怕「绿但过期」：面板必须给出相对时间 + 过期标记（不重跑命令）
+      freshness: describeAge(verdicts?.checkedAt ?? null),
       // 清单漂移：首次对账时 vs 现在。非零表示验收条目被改过/删过（改过的条目已被强制降级）
       planDrift,
       quality: planQuality,

@@ -12,8 +12,10 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 
-import { skeleton, parseTask, applyVerdicts, openConflict, itemDigest, isPlanConfirmed, confirmPlan, claimPlan } from '../src/taskfile.js'
-import { diffPlan, applyPlanDrift, evidenceLooksForeign, classifyTaskOwner, WRITER } from '../src/reconcile.js'
+import { skeleton, parseTask, applyVerdicts, openConflict, itemDigest, isPlanConfirmed, confirmPlan, claimPlan, VERDICTS } from '../src/taskfile.js'
+import { diffPlan, applyPlanDrift, evidenceLooksForeign, evidenceWriterKind, classifyTaskOwner, overlay, WRITER } from '../src/reconcile.js'
+import { describeAge } from '../src/freshness.js'
+import { shimExecResult } from '../demo/exec-shim.mjs'
 import { rankCandidates } from '../src/probe.js'
 import { collectSessionPaths } from '../src/session-paths.js'
 import { headlineForCounts } from '../src/evidence.js'
@@ -387,7 +389,8 @@ check('evidence.json 被外部写时能识别（tampered 不再是空承诺）',
   assert.equal(evidenceLooksForeign({ writer: 'model' }), true)
   assert.equal(evidenceLooksForeign({ writer: WRITER }), false)
   assert.match(WRITER, /^dsh-reconcile\/\d+\.\d+\.\d+$/, 'writer 要带包版本号（否则格式变了读不出来）')
-  assert.match(indexSource, /evidenceLooksForeign\(/, 'uiState 没用上这个判定')
+  assert.match(indexSource, /evidenceWriterKind\(evidence\)/, 'uiState 没用上 writer 分类')
+  assert.match(indexSource, /evidenceLegacy/, 'uiState 没暴露「旧版本写出」状态')
 })
 check('uiState 的 quality 键不再重复', () => {
   const occurrences = (indexSource.match(/quality: planQuality/g) ?? []).length
@@ -484,6 +487,71 @@ check('同一组问题 15 分钟内不重复追问', () => {
 })
 check('分数档位与分值都没实质变化时不重复写日志', () => {
   assert.match(indexSource, /sameBand && nearSameRaw/, '缺少分数日志去重')
+})
+
+// 第四轮用的最小清单（overlay 只需要能解析出条目与指纹）
+const TASK_SAMPLE = [
+  '---', 'task: demo', 'session: s1', '---',
+  '# 目标', '做点事', '',
+  '## 验收项',
+  '- [ ] A1 某文件存在 | 证据: file `README.md` 断言: 含 "dsh"',
+  '',
+].join('\n')
+
+/* -------------------------- 第四轮 review 回归 -------------------------- */
+console.log('第四轮 review：')
+check('writer 升级不是篡改：旧版本 writer 归为 legacy', () => {
+  assert.equal(evidenceWriterKind({ writer: 'dsh-reconcile/1.0.0' }), 'legacy')
+  assert.equal(evidenceLooksForeign({ writer: 'dsh-reconcile/1.0.0' }), false, '升级不该给用户的证据打红叉')
+  assert.equal(evidenceWriterKind({ writer: WRITER }), 'own')
+  assert.equal(evidenceWriterKind({ writer: 'model' }), 'foreign')
+  assert.equal(evidenceWriterKind({}), 'foreign', 'writer 缺失 = 不可信')
+  assert.equal(evidenceLooksForeign({ writer: 'model' }), true)
+})
+check('外部写的 evidence 不再被当成当前判定（不是「已忽略」空话）', () => {
+  const parsed = parseTask(TASK_SAMPLE)
+  const evidence = {
+    writer: 'model',
+    planDigest: 'whatever',
+    checkedAt: new Date().toISOString(),
+    items: { A1: { id: 'A1', text: 'x', verdict: 'pass', digest: 'd' } },
+  }
+  const overlaid = overlay(parsed, evidence)
+  const results = Object.values(overlaid.verdicts)
+  assert.ok(results.length > 0)
+  assert.ok(results.every((r) => r.verdict === VERDICTS.UNVERIFIED), '外部 evidence 里的通过不能被展示')
+  assert.ok(results.every((r) => /不是本插件写的/u.test(r.reason ?? '')), '要说明为什么不可信')
+})
+check('过期绿账：相对时间 + stale 标记（绿但过期比红更危险）', () => {
+  const now = Date.parse('2026-12-12T20:45:00+08:00')
+  const week = describeAge('2026-12-05T10:29:00+08:00', now)
+  assert.equal(week.days, 7)
+  assert.equal(week.stale, true)
+  assert.match(week.text, /7 天前/u)
+  const fresh = describeAge('2026-12-12T20:44:00+08:00', now)
+  assert.equal(fresh.stale, false)
+  assert.match(fresh.text, /分钟前/u)
+  assert.equal(describeAge(null, now).stale, true)
+})
+check('demo exec shim：spawn 失败是 blocked（未验证），不是退出码 1', () => {
+  assert.equal(shimExecResult({ error: { code: 'EPERM', message: 'spawn EPERM' } }).blocked, true)
+  assert.equal(shimExecResult({ status: 1 }).exitCode, 1)
+  assert.equal(shimExecResult({ status: 0 }).exitCode, 0)
+  assert.equal(shimExecResult(null).blocked, true)
+})
+check('README / 宣传物料跟上机制一的真实行为', () => {
+  const readme = readFileSync(path.join(here, '..', 'README.md'), 'utf8')
+  assert.match(readme, /候选\*\*只来自请求字面命中\*\*/u, 'README 还在卖「给 2~3 个候选」的旧行为')
+  assert.match(readme, /0 个候选是设计，不是失败/u, '没写清 0 候选是设计')
+  assert.ok(!/给 2~3 个带证据的候选/u.test(readme), '旧的候选叙事还残留')
+  const launch = readFileSync(path.join(here, '..', 'promo', 'launch', 'README.md'), 'utf8')
+  assert.match(launch, /promo\/v3\/jiaozhang-v3-promo-1080p\.mp4/u, '发布物料还指向 v2')
+})
+check('仓库有 CI（跑四套测试 + demo）', () => {
+  const ci = readFileSync(path.join(here, '..', '.github', 'workflows', 'ci.yml'), 'utf8')
+  for (const cmd of ['test/selfcheck.mjs', 'test/audit.mjs', 'test/client-smoke.mjs', 'test/acceptance-intake.mjs', 'demo/check.mjs']) {
+    assert.ok(ci.includes(cmd), "CI 没跑 " + cmd)
+  }
 })
 
 if (failures.length > 0) {

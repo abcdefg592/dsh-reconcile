@@ -2,7 +2,7 @@
 
 [![npm](https://img.shields.io/npm/v/dsh-reconcile)](https://www.npmjs.com/package/dsh-reconcile)
 [![license](https://img.shields.io/github/license/abcdefg592/dsh-reconcile)](LICENSE)
-[![tests](https://img.shields.io/badge/tests-93%2F93%20%2B%2059%2F59-brightgreen)](#自检离线不联网不启宿主)
+[![tests](https://img.shields.io/badge/tests-93%2F93%20%2B%2065%2F65-brightgreen)](#自检离线不联网不启宿主)
 
 > **给 AI 的任务收尾装一份能被复查的账。**
 > 验收清单写进 `TASK.md`，命令与文件断言由插件自己跑；模型说「做完了」不算数。
@@ -40,7 +40,7 @@ node demo/make-gif.mjs   # 重新生成上面这张图和 GIF（需要 ffmpeg）
 
 ![轻提示：含糊度 55 与分值构成](docs/screenshots/01-hint.png)
 
-点「先查再问」后，候选全部带证据（git / 修改时间 / 页面路由），最后一项固定「我不知道，你替我定」：
+点「先查再问」后，只有**请求字面命中**的候选才会出现（带 git / 修改时间等加权证据）；一个都命不中就是 0 个候选：
 
 ![带证据的候选面板](docs/screenshots/02-candidates.png)
 
@@ -62,8 +62,10 @@ node demo/make-gif.mjs   # 重新生成上面这张图和 GIF（需要 ffmpeg）
 
 ## 三个机制
 
-- **先核事实**：查 git 最近改动 / mtime 前 10 / 本会话引用过的路径 / 页面目录与路由表，给 2~3 个带证据的候选；
-  查不到才退化成开放问题（选项最后一项固定「我不知道，你替我定」）。
+- **先核事实**：候选**只来自请求字面命中**（「那个页面」要能在工作区里对到页面目录这类线索）；
+  git 最近改动 / 修改时间 / 本会话引用过的路径只做**加权**，不能自己把候选抬进名单，且路径必须真实存在。
+  **0 个候选是设计，不是失败**：这时它会直接问，而不是硬凑三个看起来很像的路径
+  （选项最后一项固定「我不知道，你替我定」）。
   提问不只问「哪个目标」：`action=ask` 会按任务类型补问**效果维度**——动画问风格/节奏、页面问视觉方向/适配目标、
   文档问受众/篇幅、代码问改动范围/验收方式（认不出类型就问交付物/验收标准），总共最多 3 个问题。
   问完返回 `completedPrompt`：把用户原话 + 选中目标 + 维度答案拼成一段**可直接执行**的提示词，后续按它执行。
@@ -98,7 +100,7 @@ node demo/make-gif.mjs   # 重新生成上面这张图和 GIF（需要 ffmpeg）
 
 老清单没有 `confirmed:` 行 → 按已确认处理，不会被追溯打扰。
 
-两条都在 `src/quality.js` / `src/taskfile.js`，纯函数，离线可测（`test/audit.mjs` 59 项）。
+两条都在 `src/quality.js` / `src/taskfile.js`，纯函数，离线可测（`test/audit.mjs` 65 项）。
 
 ### 已知限制（不是 bug，是取舍）
 
@@ -235,11 +237,11 @@ TASK.evidence.json
 ```sh
 node test/selfcheck.mjs          # 93 项：打分表 / TASK.md / 三种证据判定 / 覆盖与防伪造 / 跨站 / 候选 / 对拍 / 护栏 / 任务维度提问
 node test/acceptance-intake.mjs  # 乱码信号 + 维度提问的独立验收
-node test/audit.mjs              # 审计护栏 59 项：属主校验 / 相关性门槛 / 未通过与未验证分开报 / open 覆盖保护 / 回写不丢属主 / 提问取消不崩 / LRU
+node test/audit.mjs              # 审计护栏 65 项：属主校验 / 相关性门槛 / 未通过与未验证分开报 / open 覆盖保护 / 回写不丢属主 / 提问取消不崩 / LRU
 node test/client-smoke.mjs # 客户端冒烟：桩 React 里真渲染三个组件（抓「组件体引用未定义变量」这类运行时崩溃）
 ```
 
-当前：**自检 93/93、审计 59/59 全绿**，客户端冒烟 **17/17 场景**通过。覆盖打分表 16 项、TASK.md 解析/回写 14 项、三种证据判定 16 项、
+当前：**自检 93/93、审计 65/65 全绿**，客户端冒烟 **17/17 场景**通过。覆盖打分表 16 项、TASK.md 解析/回写 14 项、三种证据判定 16 项、
 evidence 覆盖与防伪造 13 项、骨架与返工 4 项、跨站拒绝 8 项、候选排序 7 项、客户端打分器对拍 2 项、作用域护栏 1 项、任务维度提问 8 项。
 
 其他文档：设计说明 [docs/DETAIL.md](docs/DETAIL.md) · 市场发布 [docs/PUBLISH.md](docs/PUBLISH.md) · 各平台发布稿 [promo/launch/](promo/launch/)
@@ -286,7 +288,7 @@ $env:ELECTRON_RUN_AS_NODE='1'
 | 实测项 | 结果 |
 |---|---|
 | 安装 + 重启生效 | `install_bundle` → `application: applied`；system prompt 段与两个工具当场出现 |
-| `probe_intent`（机制一） | 真实返回 3 个带证据候选：`src/pages/index.tsx`（git 最近改动、mtime 第 5、本会话被引用 13 次）、`src/pages/about.tsx`、`data/report.csv`（未提交改动、mtime 第 1） |
+| `probe_intent`（机制一） | 在「请求里没有任何路径/页面字样」的工作区实测返回 **0 个候选**（正确：不再拿 git/mtime/会话痕迹硬凑；候选必须请求字面命中） |
 | `reconcile action=open/check`（机制三） | 真跑命令、真读文件：`对账：2/3 通过，未达标 1 项` + `✗ A3 … command … 退出码 2` |
 | `command` 证据的精确退出码 | `node -e "process.exit(7)"` → 记录 `exitCode: 7`，尾部含 stdout/stderr |
 | `file` 证据 | 报告 `路径:行号` 与逐条断言结果（`README.md:3` 含 `## 安装`） |

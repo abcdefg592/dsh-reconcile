@@ -71,8 +71,22 @@ export async function readEvidence(io) {
 export function overlay(parsed, evidence, { cwd } = {}) {
   const verdicts = {}
   const currentDigest = planDigest(parsed)
-  const evidenceIsForThisPlan = Boolean(evidence && evidence.planDigest && evidence.planDigest === currentDigest)
+  const writerKind = evidenceWriterKind(evidence)
+  // 不是本插件写的 evidence：里面的「通过」一条都不认，展示成未验证并说明原因。
+  // （以前 tampered 只影响一个徽章，status 仍照样读取它的 5/6，等于「已忽略」是句空话。）
+  const untrusted = writerKind === 'foreign'
+  const evidenceIsForThisPlan = Boolean(!untrusted && evidence && evidence.planDigest && evidence.planDigest === currentDigest)
   for (const item of parsed.items) {
+    if (untrusted) {
+      verdicts[item.id] = {
+        id: item.id,
+        text: item.text,
+        verdict: VERDICTS.UNVERIFIED,
+        reason: `evidence.json 不是本插件写的（writer: ${evidence?.writer ?? '缺失'}），里面的判定不可信，需要重新对账`,
+        stale: true,
+      }
+      continue
+    }
     const record = evidence?.items?.[item.id]
     const digest = itemDigest(item)
     if (!record) {
@@ -96,10 +110,27 @@ export function overlay(parsed, evidence, { cwd } = {}) {
   return { verdicts, planDigest: currentDigest, evidenceIsForThisPlan, checkedAt: evidence?.checkedAt ?? null, cwd }
 }
 
-/** evidence.json 只该由插件写：writer 对不上说明被人手改过。 */
+/** 自己家的 writer 前缀：0.4.1 之前的版本写 dsh-reconcile/1.0.0，升级不该把它当伪造。 */
+const OWN_WRITER_RE = /^dsh-reconcile\//
+
+/**
+ * evidence.json 的写入者归类。
+ * - own：当前版本
+ * - legacy：本插件旧版本（前缀对得上）—— 可信，但建议重新对账
+ * - foreign：不是本插件写的（或 writer 缺失）—— 判定不可信
+ * - none：没有 evidence 文件
+ */
+export function evidenceWriterKind(data) {
+  if (!data || typeof data !== 'object') return 'none'
+  const writer = typeof data.writer === 'string' ? data.writer.trim() : ''
+  if (writer === WRITER) return 'own'
+  if (OWN_WRITER_RE.test(writer)) return 'legacy'
+  return 'foreign'
+}
+
+/** 只有「不是本插件写的」才算被外部改过；旧版本写出的是 legacy，不是篡改。 */
 export function evidenceLooksForeign(data) {
-  if (!data || typeof data !== 'object') return false
-  return data.writer !== WRITER
+  return evidenceWriterKind(data) === 'foreign'
 }
 
 /** 清单属主归类：own（本会话）/ foreign（别的会话）/ unclaimed（没有 session 行）。 */
