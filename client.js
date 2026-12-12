@@ -224,6 +224,7 @@ function formatScore(result) {
       scoreFailed: '评分请求失败',
       planEdited: '⚠ 清单被改过',
       adoptPlan: '接管清单',
+      archivePlan: '归档旧清单并新建',
       driftConfirm: '我确认改过',
       driftConfirmRemoved: '我确认删除',
       confirmPlan: '确认清单',
@@ -270,6 +271,7 @@ function formatScore(result) {
       scoreFailed: 'scoring request failed',
       planEdited: '⚠ plan edited',
       adoptPlan: 'Adopt plan',
+      archivePlan: 'Archive old plan and start new',
       driftConfirm: 'I confirm the edit',
       driftConfirmRemoved: 'I confirm the deletion',
       confirmPlan: 'Confirm plan',
@@ -541,6 +543,28 @@ function formatScore(result) {
         }
       }, [sessionId, load, t])
 
+      // 归档别人的清单并新建：只给面板上的人用。旧清单会保留成 TASK.<slug>.<时间>.md，
+      // 然后模型才能在这个工作区里开自己的清单（否则第二个会话只能绕过插件自建脚本）。
+      const archivePlan = useCallback(async () => {
+        if (!sessionId) return
+        setBusy(true)
+        setError(null)
+        setStatus(null)
+        try {
+          const data = await postJson('/archive', { sessionId })
+          if (alive.current) {
+            const archived = data?.archived?.task ? `（已归档：${data.archived.task}）` : ''
+            setStatus({ kind: 'ok', text: `${t('archivePlan')}${archived}` })
+          }
+          await load(true)
+        } catch (reason) {
+          const message = reason instanceof Error ? reason.message : String(reason)
+          if (alive.current) setStatus({ kind: 'err', text: `${t('checkFailed')}：${message}` })
+        } finally {
+          if (alive.current) setBusy(false)
+        }
+      }, [sessionId, load, t])
+
       const confirmManual = useCallback(async (itemId, confirmChange = false) => {
         if (!sessionId) return
         setBusy(true)
@@ -598,7 +622,8 @@ function formatScore(result) {
       // 无属主的老清单：本会话碰过（status/check 被拒/touched）就要显示出来，
       // 否则用户看不到「接管清单」按钮——模型也不会自动认领。
       const unclaimedVisible = Boolean(state.unclaimed) && Boolean(state.touched)
-      if (task && !mine && !unclaimedVisible) return null
+      const foreignVisible = Boolean(state.foreignTask) && Boolean(state.touched)
+      if (task && !mine && !unclaimedVisible && !foreignVisible) return null
       if (!task && !(state.score && state.score.band === 'panel')) return null
 
       const results = Array.isArray(verdict?.results) ? verdict.results : []
@@ -648,6 +673,15 @@ function formatScore(result) {
               title: '这份 TASK.md 没有属主（可能是别的会话/更早任务留下的）；插件不会自动认领，也不会替它跑证据',
               onClick: () => { void adoptPlan() },
             }, t('adoptPlan'))
+            : null,
+          state.foreignTask
+            ? h('button', {
+              type: 'button',
+              style: { ...S.button, color: T.danger, borderColor: T.danger },
+              disabled: busy,
+              title: '这份清单属于另一个会话，工具不能覆盖；点这里把旧清单归档后新建（旧文件会保留）',
+              onClick: () => { void archivePlan() },
+            }, t('archivePlan'))
             : null,
           state.planConfirmed === false
             ? h('button', {

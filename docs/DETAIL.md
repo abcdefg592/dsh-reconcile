@@ -113,6 +113,8 @@ ambiguity: 82
   **不是自己的清单直接拒绝**（`FOREIGN_TASK`；只读 `status` 允许），不会执行别人的命令、也不会重写别人的证据。
   没有 `session:` 行的是 `UNCLAIMED_TASK`：**自动对账永不认领**，只有用户在面板点「接管清单」按钮
   （Host 路由 `/adopt`，工具里没有 adopt 参数、`open force` 也不能覆盖别人会话的清单）才接管（只补一行属主，不改内容）。
+  第二个会话在同一工作区开工时，面板提供「归档旧清单并新建」（Host 路由 `/archive`）：
+  旧 `TASK.md` / evidence 留档成 `TASK.<slug>.<时间>.md`，再清出空账；模型侧没有归档/删除通道。
 - 用户侧：输入框下方是实时含糊度提示；高含糊度时展开候选面板，点一下就写回草稿；从不替用户发送。
 - 每一步收尾时，插件会自动跑一次对账（`autoCheck`，默认开），**但默认不执行清单里的 command 证据**
   （`autoCheckCommands: false`）；要跑命令必须模型显式 `reconcile check`，或显式配成 `true`。

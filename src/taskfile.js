@@ -285,6 +285,10 @@ export function openConflict(existing, next) {
   const existingSlug = existing.slug ?? null
   const existingSession = existing.session ?? null
   const nextSession = next?.session ?? null
+  // 空清单（只有占位项）不算「另一个任务」：同会话用它当过渡文件时，
+  // 模型随后 open 自己的真实清单不该被自己的占位骨架挡住。
+  const sameSession = existingSession !== null && nextSession !== null && String(existingSession) === String(nextSession)
+  if (existing.realItems === false && sameSession) return null
   // 别的会话的清单：**连 force 都不行**。force 是覆盖，会把别人的清单连同证据一起冲掉；
   // 工具里没有「接管」这种东西——接管只能由用户在面板点「接管清单」。
   if (existingSession !== null && nextSession !== null && existingSession !== nextSession) {
@@ -420,4 +424,17 @@ export function isPlaceholderItem(item) {
 /** 清单里有没有至少一条真人写出来的验收项。 */
 export function hasRealItems(parsed) {
   return (parsed?.items ?? []).some((it) => !isPlaceholderItem(it))
+}
+
+/**
+ * 归档文件名：TASK.<slug>.<UTC 时间戳>.md / TASK.evidence.<slug>.<时间戳>.json。
+ * 放在工作区根目录（不是子目录）——插件只有读写能力，没有建目录/删文件的通道。
+ */
+export function archiveNames(slug, now = new Date()) {
+  const stamp = now.toISOString().replace(/[-:]/gu, '').replace(/\..+$/u, '') // 20261212T124834
+  const safe = String(slug || 'task').replace(/[^\w.-]+/gu, '-').replace(/^-+|-+$/gu, '').slice(0, 40) || 'task'
+  return {
+    task: `TASK.${safe}.${stamp}.md`,
+    evidence: `TASK.evidence.${safe}.${stamp}.json`,
+  }
 }

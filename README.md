@@ -2,7 +2,7 @@
 
 [![npm](https://img.shields.io/npm/v/dsh-reconcile)](https://www.npmjs.com/package/dsh-reconcile)
 [![license](https://img.shields.io/github/license/abcdefg592/dsh-reconcile)](LICENSE)
-[![tests](https://img.shields.io/badge/tests-93%2F93%20%2B%2065%2F65-brightgreen)](#自检离线不联网不启宿主)
+[![tests](https://img.shields.io/badge/tests-93%2F93%20%2B%2069%2F65-brightgreen)](#自检离线不联网不启宿主)
 
 > **给 AI 的任务收尾装一份能被复查的账。**
 > 验收清单写进 `TASK.md`，命令与文件断言由插件自己跑；模型说「做完了」不算数。
@@ -100,7 +100,7 @@ node demo/make-gif.mjs   # 重新生成上面这张图和 GIF（需要 ffmpeg）
 
 老清单没有 `confirmed:` 行 → 按已确认处理，不会被追溯打扰。
 
-两条都在 `src/quality.js` / `src/taskfile.js`，纯函数，离线可测（`test/audit.mjs` 65 项）。
+两条都在 `src/quality.js` / `src/taskfile.js`，纯函数，离线可测（`test/audit.mjs` 69 项）。
 
 ### 已知限制（不是 bug，是取舍）
 
@@ -237,11 +237,11 @@ TASK.evidence.json
 ```sh
 node test/selfcheck.mjs          # 93 项：打分表 / TASK.md / 三种证据判定 / 覆盖与防伪造 / 跨站 / 候选 / 对拍 / 护栏 / 任务维度提问
 node test/acceptance-intake.mjs  # 乱码信号 + 维度提问的独立验收
-node test/audit.mjs              # 审计护栏 65 项：属主校验 / 相关性门槛 / 未通过与未验证分开报 / open 覆盖保护 / 回写不丢属主 / 提问取消不崩 / LRU
+node test/audit.mjs              # 审计护栏 69 项：属主校验 / 相关性门槛 / 未通过与未验证分开报 / open 覆盖保护 / 回写不丢属主 / 提问取消不崩 / LRU
 node test/client-smoke.mjs # 客户端冒烟：桩 React 里真渲染三个组件（抓「组件体引用未定义变量」这类运行时崩溃）
 ```
 
-当前：**自检 93/93、审计 65/65 全绿**，客户端冒烟 **17/17 场景**通过。覆盖打分表 16 项、TASK.md 解析/回写 14 项、三种证据判定 16 项、
+当前：**自检 93/93、审计 69/69 全绿**，客户端冒烟 **17/17 场景**通过。覆盖打分表 16 项、TASK.md 解析/回写 14 项、三种证据判定 16 项、
 evidence 覆盖与防伪造 13 项、骨架与返工 4 项、跨站拒绝 8 项、候选排序 7 项、客户端打分器对拍 2 项、作用域护栏 1 项、任务维度提问 8 项。
 
 其他文档：设计说明 [docs/DETAIL.md](docs/DETAIL.md) · 市场发布 [docs/PUBLISH.md](docs/PUBLISH.md) · 各平台发布稿 [promo/launch/](promo/launch/)

@@ -20,7 +20,7 @@ import {
 } from './src/taskfile.js'
 import {
   reconcile, readTask, readEvidence, writeSkeleton, setManual, currentVerdict, diffPlan, applyPlanDrift, evidenceLooksForeign,
-  classifyTaskOwner, rewriteCheckboxes, evidenceWriterKind,
+  classifyTaskOwner, rewriteCheckboxes, evidenceWriterKind, WRITER,
 } from './src/reconcile.js'
 import { headlineForCounts } from './src/evidence.js'
 import { describeAge } from './src/freshness.js'
@@ -387,6 +387,11 @@ export function apply(ctx, rawConfig = {}) {
       planConfirmed,
       // 清单没有 session 属主 = 来路不明（更早的任务/别的会话留下的），面板给「接管清单」按钮
       unclaimed: Boolean(task && !(task.frontmatter?.session)),
+      // 清单属于**另一个会话**：面板给「归档旧清单并新建」，避免第二个会话无路可走只能绕过
+      foreignTask: Boolean(
+        task && task.frontmatter?.session && agent?.session?.id
+        && String(task.frontmatter.session) !== String(agent.session.id),
+      ),
       band: task ? 'task' : (entry.score?.band ?? 'none'),
     }
   }
@@ -465,7 +470,11 @@ export function apply(ctx, rawConfig = {}) {
         const existingRead = await readTask(io).catch(() => null)
         const conflict = openConflict(
           existingRead
-            ? { slug: existingRead.parsed?.frontmatter?.task ?? null, session: existingRead.parsed?.frontmatter?.session ?? null }
+            ? {
+              slug: existingRead.parsed?.frontmatter?.task ?? null,
+              session: existingRead.parsed?.frontmatter?.session ?? null,
+              realItems: hasRealItems(existingRead.parsed),
+            }
             : null,
           { slug: wantedSlug, session: wantedSession, force: args?.force === true },
         )
@@ -478,7 +487,8 @@ export function apply(ctx, rawConfig = {}) {
             existingSlug: conflict.existingSlug,
             existingSession: conflict.existingSession,
             message: conflict.foreign
-              ? `${conflict.reason} 让用户在会话面板点「接管清单」来接管，或换一个工作区；工具里没有覆盖别人清单的通道。`
+              ? `${conflict.reason} 让用户在会话面板点「归档旧清单并新建」（旧清单会保留成 TASK.<slug>.<时间>.md），或换一个工作区。`
+                + ' 不要在工作区里另建验收脚本绕过——那等于自证不交账。'
               : `${conflict.reason} 确认要覆盖就再调一次 action=open 并带 force:true。`,
           }])
         }
@@ -1083,6 +1093,37 @@ export function apply(ctx, rawConfig = {}) {
           ? { report: result.report, headline: result.headline, summary: result.summary, checkedAt: result.checkedAt }
           : { code: result?.code, message: result?.message, headline: result?.headline },
       })
+    }],
+    ['/api/dsh-reconcile/archive', ['POST'], async (request) => {
+      const body = await readJson(request)
+      const agent = agentFromRequest(ctx, String(body.sessionId ?? ''))
+      if (!agent) return json({ ok: false, error: 'session-not-live' }, 404)
+      const io = ioFor(agent)
+      const read = await readTask(io).catch(() => null)
+      if (!read) return json({ ok: false, error: 'no-task' }, 404)
+      const self = agent.session?.id ? String(agent.session.id) : null
+      const owner = read.parsed?.frontmatter?.session ?? null
+      if (owner && self && String(owner) === self) {
+        // 自己的清单：open 就行（同会话换任务本来就允许），归档只用于「别人的清单挡住我」
+        return json({ ok: false, error: 'own-task' }, 409)
+      }
+      const previousEvidence = await readEvidence(io).catch(() => ({ data: null }))
+      const archived = await archivePlanFiles(io, {
+        raw: read.raw ?? '',
+        evidence: previousEvidence?.data ?? null,
+        session: self,
+        writer: WRITER,
+      })
+      const entry = stateOf(self)
+      entry.manual = {}
+      entry.originalPlan = null
+      entry.verdict = null
+      entry.tampered = false
+      entry.evidenceLegacy = false
+      entry.dirty = false
+      entry.mine = true
+      log('info', 'plan archived by user', archived)
+      return json({ ok: true, archived })
     }],
     ['/api/dsh-reconcile/adopt', ['POST'], async (request) => {
       const body = await readJson(request)

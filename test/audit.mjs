@@ -12,7 +12,8 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 
-import { skeleton, parseTask, applyVerdicts, openConflict, itemDigest, isPlanConfirmed, confirmPlan, claimPlan, VERDICTS } from '../src/taskfile.js'
+import { skeleton, parseTask, applyVerdicts, openConflict, itemDigest, isPlanConfirmed, confirmPlan, claimPlan, hasRealItems, VERDICTS } from '../src/taskfile.js'
+import { archivePlanFiles } from '../src/archive.js'
 import { diffPlan, applyPlanDrift, evidenceLooksForeign, evidenceWriterKind, classifyTaskOwner, overlay, WRITER } from '../src/reconcile.js'
 import { describeAge } from '../src/freshness.js'
 import { shimExecResult } from '../demo/exec-shim.mjs'
@@ -552,6 +553,59 @@ check('仓库有 CI（跑四套测试 + demo）', () => {
   for (const cmd of ['test/selfcheck.mjs', 'test/audit.mjs', 'test/client-smoke.mjs', 'test/acceptance-intake.mjs', 'demo/check.mjs']) {
     assert.ok(ci.includes(cmd), "CI 没跑 " + cmd)
   }
+})
+
+/* -------------------------- 第五轮：别人清单挡住时的正路 -------------------------- */
+console.log('别人清单挡住时：')
+check('同会话的空骨架不挡路（模型能开自己的真实清单）', () => {
+  const allowed = openConflict(
+    { slug: 'new-task', session: 's1', realItems: false },
+    { slug: 'neon-havoc', session: 's1' },
+  )
+  assert.equal(allowed, null, '同会话的占位骨架不该挡住真实任务')
+})
+check('别人的清单即使空着也不许静默覆盖', () => {
+  const conflict = openConflict(
+    { slug: 'disk-cleanup', session: 's-other', realItems: false },
+    { slug: 'neon-havoc', session: 's1' },
+  )
+  assert.ok(conflict)
+  assert.equal(conflict.foreign, true)
+})
+check('归档并新建：旧清单/旧证据留档，原文件清成空账，占位清单归本会话', async () => {
+  const files = new Map([
+    ['/w/TASK.md', '---\ntask: disk-cleanup\nsession: s-other\n---\n# 目标\n清盘\n\n## 验收项\n- [ ] A1 回收站小于 0.5GB | 证据: manual\n'],
+    ['/w/TASK.evidence.json', '{"writer":"dsh-reconcile/1.0.0","items":{}}'],
+  ])
+  const io = {
+    cwd: '/w',
+    join: (a, b) => a + '/' + b,
+    writeText: async (p, t) => { files.set(p, t) },
+  }
+  const result = await archivePlanFiles(io, {
+    raw: files.get('/w/TASK.md'),
+    evidence: JSON.parse(files.get('/w/TASK.evidence.json')),
+    session: 's-me',
+    writer: WRITER,
+    now: new Date('2026-12-12T12:34:56Z'),
+  })
+  assert.equal(result.archivedTask, 'TASK.disk-cleanup.20261212T123456.md')
+  assert.match(files.get('/w/' + result.archivedTask), /disk-cleanup/u, '旧清单必须原样留档')
+  assert.match(files.get('/w/' + result.archivedEvidence), /dsh-reconcile\/1.0.0/u, '旧证据必须留档')
+  const evidence = JSON.parse(files.get('/w/TASK.evidence.json'))
+  assert.equal(evidence.writer, WRITER)
+  assert.deepEqual(evidence.items, {}, '原证据文件应清成空账（旧内容在归档里）')
+  const parsed = parseTask(files.get('/w/TASK.md'))
+  assert.equal(parsed.frontmatter.session, 's-me')
+  assert.equal(hasRealItems(parsed), false, '占位清单不能有真实验收项')
+})
+check('发布物里有归档按钮与路由（模型没有这条通道）', () => {
+  const clientSource = readFileSync(path.join(here, '..', 'client.js'), 'utf8')
+  assert.match(indexSource, /api\/dsh-reconcile\/archive/u, '缺少 /archive 路由')
+  assert.match(clientSource, /postJson\('\/archive'/u, '客户端没调 /archive')
+  assert.match(clientSource, /archivePlan/u, '缺少归档处理函数')
+  assert.match(indexSource, /归档旧清单并新建/u, '拒绝消息要指出面板上的正路')
+  assert.match(indexSource, /不要在工作区里另建验收脚本绕过/u, '要明确绕过不算交账')
 })
 
 if (failures.length > 0) {
