@@ -1,0 +1,6 @@
+url: https://github.com/abcdefg592/dsh-reconcile
+name: abcdefg592/dsh-reconcile
+category: workflow
+description:
+  en: Runs the acceptance commands in your TASK.md itself, reads the files itself, and renders an end-of-task verdict line the model cannot overwrite.
+  zh: 交账：命令由插件自己跑、文件自己读，判定只有通过/未通过/未验证三种，收尾「未达标：N 项」由插件渲染，模型删不掉。
