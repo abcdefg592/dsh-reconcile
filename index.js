@@ -9,7 +9,8 @@
  * - 判定与证据只有 reconcile.js 能写；UI 读的是本进程内存（最新），文件只是镜像。
  */
 import path from 'node:path'
-import { readFile, writeFile, stat, readdir } from 'node:fs/promises'
+import { readFile, writeFile, stat, readdir, appendFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { readFileSync } from 'node:fs'
 import { randomUUID, createHash } from 'node:crypto'
 
@@ -104,6 +105,11 @@ export function apply(ctx, rawConfig = {}) {
     }
     return entry
   }
+  /**
+   * DSH 0.3 把 Agent 的公开契约收窄成 `{ id }`（0.2.x 里 `agent.session.id` 是公开入口）。
+   * 运行时仍保留 `agent.session`，但只按公开契约写更稳：优先 session.id，回退 agent.id。
+   */
+  const sessionIdOf = (agent) => agent?.session?.id ?? agent?.id ?? null
 
   /* ------------------------------------------------------------------ */
   /* 基础设施                                                            */
@@ -118,7 +124,7 @@ export function apply(ctx, rawConfig = {}) {
 
   const runCheck = async (agent, { skipCommands = false, adopt = false } = {}) => {
     const io = ioFor(agent)
-    const checkedEntry = stateOf(agent?.session?.id)
+    const checkedEntry = stateOf(sessionIdOf(agent))
     checkedEntry.touched = true
     // 刚对过账 → 本轮的「写过东西」标记可以清了
     checkedEntry.dirty = false
@@ -138,7 +144,7 @@ export function apply(ctx, rawConfig = {}) {
       ownerSession = read?.parsed?.frontmatter?.session ?? null
       ownerRaw = read?.raw ?? null
     } catch { /* 读不到就按无属主处理 */ }
-    const callerSession = agent?.session?.id ? String(agent.session.id) : null
+    const callerSession = sessionIdOf(agent) ? String(sessionIdOf(agent)) : null
     const ownership = classifyTaskOwner(ownerSession, callerSession)
     // 工作区级的 TASK.md 可能属于**另一个会话的任务**。对别人的清单执行证据、重写勾选/证据文件
     // 都是破坏性的，所以这里必须先校验属主：不是自己的清单就拒绝，只允许只读 status。
@@ -186,7 +192,7 @@ export function apply(ctx, rawConfig = {}) {
     }
     if (skipCommands) io.skipCommands = true
     const result = await reconcile(io)
-    const entry = stateOf(agent?.session?.id)
+    const entry = stateOf(sessionIdOf(agent))
     entry.cwd = io.cwd
     entry.lastCheckAt = Date.now()
     entry.checkedAt = result?.checkedAt ?? entry.checkedAt
@@ -283,7 +289,7 @@ export function apply(ctx, rawConfig = {}) {
 
   const uiState = async (agent) => {
     const io = ioFor(agent)
-    const entry = stateOf(agent?.session?.id)
+    const entry = stateOf(sessionIdOf(agent))
     let task = null
     let evidence = null
     try {
@@ -350,7 +356,7 @@ export function apply(ctx, rawConfig = {}) {
       }
     }
     return {
-      sessionId: agent?.session?.id ?? null,
+      sessionId: sessionIdOf(agent),
       cwd: io.cwd,
       task: task ? {
         slug: task.frontmatter?.task ?? null,
@@ -389,8 +395,8 @@ export function apply(ctx, rawConfig = {}) {
       unclaimed: Boolean(task && !(task.frontmatter?.session)),
       // 清单属于**另一个会话**：面板给「归档旧清单并新建」，避免第二个会话无路可走只能绕过
       foreignTask: Boolean(
-        task && task.frontmatter?.session && agent?.session?.id
-        && String(task.frontmatter.session) !== String(agent.session.id),
+        task && task.frontmatter?.session && sessionIdOf(agent)
+        && String(task.frontmatter.session) !== String(sessionIdOf(agent)),
       ),
       band: task ? 'task' : (entry.score?.band ?? 'none'),
     }
@@ -454,7 +460,7 @@ export function apply(ctx, rawConfig = {}) {
       const agent = exec.agent
       if (!agent) throw new Error('reconcile 需要在一个会话里调用')
       const action = String(args?.action ?? 'status')
-      stateOf(agent.session?.id).touched = true
+      stateOf(sessionIdOf(agent)).touched = true
       const startedAt = Date.now()
       log('info', 'reconcile start', { action })
       try {
@@ -465,7 +471,7 @@ export function apply(ctx, rawConfig = {}) {
       if (action === 'open') {
         const io = ioFor(agent)
         const wantedSlug = String(args?.task ?? 'task').replace(/[^\w.-]+/gu, '-').slice(0, 60) || 'task'
-        const wantedSession = agent.session?.id ? String(agent.session.id) : null
+        const wantedSession = sessionIdOf(agent) ? String(sessionIdOf(agent)) : null
         // 覆盖保护：别把另一个对话/另一个任务的清单静默毁掉
         const existingRead = await readTask(io).catch(() => null)
         const conflict = openConflict(
@@ -492,10 +498,10 @@ export function apply(ctx, rawConfig = {}) {
               : `${conflict.reason} 确认要覆盖就再调一次 action=open 并带 force:true。`,
           }])
         }
-        stateOf(agent.session?.id).mine = true
+        stateOf(sessionIdOf(agent)).mine = true
         // 新清单 = 新账本：上一份清单的人工确认、漂移基准、旧判定都不该跟过来
         // （以前不清：同会话开第二份清单时，A1/A2 编号会复用上一份的「我确认通过」）
-        const entryForOpen = stateOf(agent.session?.id)
+        const entryForOpen = stateOf(sessionIdOf(agent))
         entryForOpen.manual = {}
         entryForOpen.originalPlan = null
         entryForOpen.verdict = null
@@ -510,7 +516,7 @@ export function apply(ctx, rawConfig = {}) {
           slug: String(args?.task ?? 'task').replace(/[^\w.-]+/gu, '-').slice(0, 60) || 'task',
           created: new Date().toISOString(),
           ambiguity: Number(args?.ambiguity ?? 0),
-          session: agent.session?.id ? String(agent.session.id) : null,
+          session: sessionIdOf(agent) ? String(sessionIdOf(agent)) : null,
           goal: typeof args?.goal === 'string' ? args.goal : '',
           constraints: Array.isArray(args?.constraints) ? args.constraints.map(String) : [],
           items: normalized,
@@ -589,7 +595,7 @@ export function apply(ctx, rawConfig = {}) {
     async execute(args, exec) {
       const agent = exec.agent
       if (!agent) throw new Error('probe_intent 需要在一个会话里调用')
-      const entry = stateOf(agent.session.id)
+      const entry = stateOf(sessionIdOf(agent))
       entry.touched = true
       const request = typeof args?.request === 'string' && args.request.trim() !== ''
         ? args.request
@@ -764,7 +770,7 @@ export function apply(ctx, rawConfig = {}) {
     try {
       if (agent && step === 0) {
         const text = lastUserTextOf(messages ?? [])
-        const entry = stateOf(agent.session?.id)
+        const entry = stateOf(sessionIdOf(agent))
         if (text !== '') {
           // ① 返工记录：上一轮对账有未达标，这一轮又提同一件事 → reworkCount++
           if (entry.lastVerdictUnmet > 0 && entry.lastUserText && entry.lastUserText !== text
@@ -824,7 +830,7 @@ export function apply(ctx, rawConfig = {}) {
                 slug: slugOf(text),
                 created: new Date().toISOString(),
                 ambiguity: score.raw,
-                session: agent.session?.id ? String(agent.session.id) : null,
+                session: sessionIdOf(agent) ? String(sessionIdOf(agent)) : null,
               })
               entry.autoSkeleton = {
                 created: true,
@@ -854,7 +860,7 @@ export function apply(ctx, rawConfig = {}) {
       ctx.get('tools')?.guard?.((exec) => {
         const agent = exec?.agent
         if (!agent) return undefined
-        const entry = stateOf(agent.session?.id)
+        const entry = stateOf(sessionIdOf(agent))
         const score = entry.score
         if (!score || score.band !== 'panel') return undefined
         if (entry.gateReleased) return undefined
@@ -881,7 +887,7 @@ export function apply(ctx, rawConfig = {}) {
       try {
         const toolName = String(exec?.name ?? '')
         if (!WRITE_TOOLS.has(toolName)) return
-        const sessionId = exec?.agent?.session?.id
+        const sessionId = sessionIdOf(exec?.agent)
         if (!sessionId) return
         stateOf(sessionId).dirty = true
       } catch { /* 记脏失败不影响主流程 */ }
@@ -960,7 +966,7 @@ export function apply(ctx, rawConfig = {}) {
       const agent = payload?.agent
       if (!agent) return
       try {
-        const entry = stateOf(agent.session?.id)
+        const entry = stateOf(sessionIdOf(agent))
         // 模型这一轮自己刚对过账（3s 内），别再跑一遍命令
         if (entry.lastCheckAt && Date.now() - entry.lastCheckAt < 3000) {
           log('info', 'auto-check skipped', { reason: 'model already checked this turn' })
@@ -977,7 +983,7 @@ export function apply(ctx, rawConfig = {}) {
         // 收尾自动对账**永不认领**来路不明的清单，也不碰别人会话的清单：
         // 上一版本这里会把无属主的老清单写成自己的，然后在无人值守时重跑它的命令。
         const owner = read.parsed?.frontmatter?.session ?? null
-        const self = agent.session?.id ? String(agent.session.id) : null
+        const self = sessionIdOf(agent) ? String(sessionIdOf(agent)) : null
         const ownership = classifyTaskOwner(owner, self)
         if (ownership === 'foreign') {
           log('info', 'auto-check skipped', { reason: 'foreign task' })
@@ -1052,7 +1058,7 @@ export function apply(ctx, rawConfig = {}) {
       const body = await readJson(request)
       const text = String(body.text ?? '')
       const agent = agentFromRequest(ctx, String(body.sessionId ?? ''))
-      const entry = agent ? stateOf(agent.session.id) : null
+      const entry = agent ? stateOf(sessionIdOf(agent)) : null
       const score = scoreRequest(text, {
         recentTexts: entry?.recentTexts ?? [],
         escalations: {
@@ -1072,7 +1078,7 @@ export function apply(ctx, rawConfig = {}) {
       const io = ioFor(agent)
       const facts = await collectFacts({ ...io, sessionPaths: () => sessionPathCounts(agent) })
       const candidates = rankCandidates(requestText, facts)
-      const entry = stateOf(agent.session.id)
+      const entry = stateOf(sessionIdOf(agent))
       entry.probe = { request: requestText, candidates, at: new Date().toISOString(), facts: summarizeFacts(facts) }
       return json({
         ok: true,
@@ -1101,7 +1107,7 @@ export function apply(ctx, rawConfig = {}) {
       const io = ioFor(agent)
       const read = await readTask(io).catch(() => null)
       if (!read) return json({ ok: false, error: 'no-task' }, 404)
-      const self = agent.session?.id ? String(agent.session.id) : null
+      const self = sessionIdOf(agent) ? String(sessionIdOf(agent)) : null
       const owner = read.parsed?.frontmatter?.session ?? null
       if (owner && self && String(owner) === self) {
         // 自己的清单：open 就行（同会话换任务本来就允许），归档只用于「别人的清单挡住我」
@@ -1134,12 +1140,12 @@ export function apply(ctx, rawConfig = {}) {
       if (!read) return json({ ok: false, error: 'no-task' }, 404)
       // 接管权只给面板上的人：把没有属主的清单改判给本会话（只补一行 session，不改内容）
       const owner = read.parsed?.frontmatter?.session ?? null
-      if (owner && String(owner) !== String(agent.session?.id ?? '')) {
+      if (owner && String(owner) !== String(sessionIdOf(agent) ?? '')) {
         return json({ ok: false, error: 'owned-by-another-session', owner }, 409)
       }
-      const claimed = claimPlan(read.raw ?? '', String(agent.session?.id ?? ''))
+      const claimed = claimPlan(read.raw ?? '', String(sessionIdOf(agent) ?? ''))
       if (claimed.changed) await io.writeText(read.path, claimed.markdown)
-      log('info', 'plan adopted by user', { sessionId: agent.session?.id ?? null, changed: claimed.changed })
+      log('info', 'plan adopted by user', { sessionId: sessionIdOf(agent), changed: claimed.changed })
       const result = await runCheck(agent, { adopt: true })
       return json({ ok: Boolean(result?.ok), code: result?.code ?? null, headline: result?.headline ?? null })
     }],
@@ -1156,7 +1162,7 @@ export function apply(ctx, rawConfig = {}) {
         return json({ ok: true, already: true })
       }
       await io.writeText(read.path, confirmed.markdown)
-      log('info', 'plan confirmed by user', { sessionId: agent.session?.id ?? null })
+      log('info', 'plan confirmed by user', { sessionId: sessionIdOf(agent) })
       await runCheck(agent)
       return json({ ok: true, confirmed: true })
     }],
@@ -1171,7 +1177,7 @@ export function apply(ctx, rawConfig = {}) {
       })
       if (!result.ok) return json({ ok: false, message: result.message }, 400)
       // 记忆里留一份：下一次对账的 manual 判定只认这里，不认文件。
-      const entry = stateOf(agent.session.id)
+      const entry = stateOf(sessionIdOf(agent))
       entry.manual = { ...(entry.manual ?? {}), [result.itemId]: result.decision }
       await runCheck(agent)
       return json({ ok: true, itemId: result.itemId, verdict: result.verdict })
@@ -1184,7 +1190,7 @@ export function apply(ctx, rawConfig = {}) {
       const written = await writeSkeleton(io, {
         slug: String(body.task ?? 'task'),
         created: new Date().toISOString(),
-        ambiguity: Number(body.ambiguity ?? stateOf(agent.session.id).score?.raw ?? 0),
+        ambiguity: Number(body.ambiguity ?? stateOf(sessionIdOf(agent)).score?.raw ?? 0),
         goal: String(body.goal ?? ''),
         constraints: Array.isArray(body.constraints) ? body.constraints.map(String) : [],
         items: Array.isArray(body.items) ? body.items : [],
@@ -1203,7 +1209,7 @@ export function apply(ctx, rawConfig = {}) {
       }
       // sessionId 不是可选的：官方 provider 用它做路由与请求扩展身份（见 dsh-experimental-auto-review）。
       const agent = agentFromRequest(ctx, String(body.sessionId ?? ''))
-      const sessionId = agent?.session?.id
+      const sessionId = sessionIdOf(agent)
       let out = ''
       let finish = null
       try {
@@ -1264,7 +1270,26 @@ export function apply(ctx, rawConfig = {}) {
             try {
               return await handler(request)
             } catch (error) {
-              return json({ ok: false, error: String(error?.message ?? error) }, 500)
+              const message = String(error?.message ?? error)
+              // 500 之前只回 error 字段，客户端只认 message/reason，于是界面上只剩「HTTP 500」。
+              // 这里同时给 message，并把堆栈写进宿主日志，方便定位。
+              try { ctx.logger?.warn?.(`dsh-reconcile: ${routePath} 处理失败：${error?.stack ?? message}`) } catch { /* 日志失败不影响响应 */ }
+              // 宿主日志不一定看得到，同时落一份临时文件，便于事后定位（不含用户数据，只有堆栈）
+              try {
+                const logPath = path.join(tmpdir(), 'dsh-reconcile-route-errors.log')
+                await appendFile(logPath, `[${new Date().toISOString()}] ${routePath}\n${message}\n${error?.stack ?? ''}\n\n`, 'utf8')
+              } catch { /* 日志失败不影响响应 */ }
+              // 只读沙箱/权限拒绝是可预期状态，不该伪装成 500：给 409 + 可读原因
+              const denied = error?.code === 'FS_SANDBOX_DENIED' || error?.code === 'EACCES' || error?.code === 'EPERM'
+              if (denied) {
+                return json({
+                  ok: false,
+                  code: error?.code,
+                  error: message,
+                  message: '当前会话的文件权限不允许插件写 TASK.md / evidence（只读沙箱或被拒）：请换可写会话，或在面板上让用户处理。',
+                }, 409)
+              }
+              return json({ ok: false, error: message, message }, 500)
             }
           },
         })

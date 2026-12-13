@@ -391,7 +391,7 @@ function formatScore(result) {
       })
       const text = await response.text()
       const data = text === '' ? {} : JSON.parse(text)
-      if (!response.ok) throw new Error(data?.message ?? data?.reason ?? `HTTP ${response.status}`)
+      if (!response.ok) throw new Error(data?.message ?? data?.reason ?? data?.error ?? `HTTP ${response.status}`)
       return data
     }
 
@@ -399,7 +399,7 @@ function formatScore(result) {
       const response = await fetch(`${API}${path}`, { credentials: 'same-origin', headers: { accept: 'application/json' } })
       const text = await response.text()
       const data = text === '' ? {} : JSON.parse(text)
-      if (!response.ok) throw new Error(data?.message ?? data?.reason ?? `HTTP ${response.status}`)
+      if (!response.ok) throw new Error(data?.message ?? data?.reason ?? data?.error ?? `HTTP ${response.status}`)
       return data
     }
 

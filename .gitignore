@@ -10,3 +10,4 @@ promo/v2/.drawai-motion/
 demo/voice-track.wav
 demo/voice-seg/
 demo/qc/
+.npm-cache/

@@ -548,6 +548,16 @@ check('README / 宣传物料跟上机制一的真实行为', () => {
   const launch = readFileSync(path.join(here, '..', 'promo', 'launch', 'README.md'), 'utf8')
   assert.match(launch, /promo\/v3\/jiaozhang-v3-promo-1080p\.mp4/u, '发布物料还指向 v2')
 })
+check('只读沙箱不是 500：权限拒绝回 409 + 可读原因', () => {
+  assert.match(indexSource, /FS_SANDBOX_DENIED/u)
+  assert.match(indexSource, /不允许插件写 TASK\.md/u)
+})
+check('路由 500 不再吞掉原因（客户端能看到真实错误）', () => {
+  const clientSource = readFileSync(path.join(here, '..', 'client.js'), 'utf8')
+  assert.match(indexSource, /error: message, message/u, '服务端 500 要同时给 message')
+  assert.match(indexSource, /处理失败：/u, '500 要写进宿主日志')
+  assert.ok((clientSource.match(/data\?\.error/gu) ?? []).length >= 2, 'postJson/getJson 都要兜底显示 error')
+})
 check('仓库有 CI（跑四套测试 + demo）', () => {
   const ci = readFileSync(path.join(here, '..', '.github', 'workflows', 'ci.yml'), 'utf8')
   for (const cmd of ['test/selfcheck.mjs', 'test/audit.mjs', 'test/client-smoke.mjs', 'test/acceptance-intake.mjs', 'demo/check.mjs']) {
